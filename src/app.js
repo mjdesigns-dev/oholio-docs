@@ -1,0 +1,2253 @@
+{
+'use strict';
+/* ============================================================
+   Oholio Docs: a simple word processor by MJ Designs
+   ============================================================ */
+const APP_VERSION = '0.1.0';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const ic = (n, c = '') => `<svg class="ic ${c}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const MOD = isMac ? '⌘' : 'Ctrl+';
+const inFrame = (() => { try { return window.top !== window; } catch (e) { return true; } })();
+const exec = (c, v = null) => { try { return document.execCommand(c, false, v); } catch (e) { return false; } };
+const FILE_IC = `<svg class="file-ic" viewBox="0 0 32 32" aria-hidden="true"><path d="M8.5 3.5h10l6.5 6.5v17a2 2 0 0 1-2 2H8.5a2 2 0 0 1-2-2v-21.5a2 2 0 0 1 2-2z" fill="var(--panel)" stroke="var(--line-2)" stroke-width="1.2"/><path d="M18.5 3.5v6.5h6.5" fill="none" stroke="var(--line-2)" stroke-width="1.2" stroke-linejoin="round"/><rect x="10" y="14" width="11" height="2" rx="1" fill="#5465ff"/><rect x="10" y="18.5" width="11" height="2" rx="1" fill="#9bb1ff"/><rect x="10" y="23" width="7" height="2" rx="1" fill="#bfd7ff"/></svg>`;
+
+/* ---------- constants ---------- */
+const SIZES = { letter: [816, 1056, 'Letter', '8.5 × 11 in'], legal: [816, 1344, 'Legal', '8.5 × 14 in'], a4: [794, 1123, 'A4', '8.27 × 11.69 in'], a5: [559, 794, 'A5', '5.83 × 8.27 in'], executive: [696, 1008, 'Executive', '7.25 × 10.5 in'] };
+const MARGINS = { normal: { t: 96, b: 96, l: 96, r: 96 }, narrow: { t: 48, b: 48, l: 48, r: 48 }, moderate: { t: 96, b: 96, l: 72, r: 72 }, wide: { t: 96, b: 96, l: 192, r: 192 } };
+const MARGIN_LABELS = { normal: ['Normal', '1" all around'], narrow: ['Narrow', '0.5" all around'], moderate: ['Moderate', '1" top and bottom, 0.75" sides'], wide: ['Wide', '1" top and bottom, 2" sides'] };
+const GAP = 24;
+const FONTS = ['Times New Roman', 'Georgia', 'Garamond', 'Palatino', 'Cambria', 'Calibri', 'Arial', 'Helvetica', 'Verdana', 'Trebuchet MS', 'Courier New', 'Inter', 'Lora', 'Merriweather', 'Montserrat', 'Open Sans', 'Playfair Display', 'Plus Jakarta Sans', 'Roboto', 'Source Serif 4'];
+const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
+const PALETTE = ['#000000', '#ffffff', '#44546a', '#1f2a7a', '#2b37b8', '#5465ff', '#788bff', '#9bb1ff', '#bfd7ff', '#eef0ff',
+  '#c00000', '#ff0000', '#ffc000', '#ffff00', '#92d050', '#00b050', '#00b0f0', '#0070c0', '#002060', '#7030a0',
+  '#7f7f7f', '#bfbfbf', '#e5484d', '#f5a524', '#22a06b', '#0ea5e9', '#6366f1', '#a855f7', '#ec4899', '#8b5e3c'];
+const HILITES = ['#ffff00', '#00ff00', '#00ffff', '#ff00ff', '#0000ff', '#ff0000', '#000080', '#008080', '#008000', '#800080', '#800000', '#808000', '#808080', '#c0c0c0', '#ffe58a', '#bfd7ff', '#c9f7d4', '#ffd6e8', '#e8dcff', '#000000'];
+const INK_COLORS = ['#1b1c22', '#5465ff', '#e5484d', '#22a06b', '#f5a524', '#a855f7', '#ffe14d', '#7ad7ff'];
+const THICKS = [2, 4, 7];
+const SYMBOLS = '© ® ™ § ¶ † ‡ • · … – — ‘ ’ “ ” « » ° ± × ÷ ≈ ≠ ≤ ≥ ∞ √ ½ ¼ ¾ € £ ¥ ¢ → ← ↑ ↓ ✓ ✗ ★ ☆ ♥ ✝ ✞ α β γ δ π Ω µ ∑'.split(' ');
+const STYLES = { normal: ['P', ''], nospace: ['P', 'nospace'], h1: ['H1', ''], h2: ['H2', ''], h3: ['H3', ''], title: ['P', 'title'], subtitle: ['P', 'subtitle'], quote: ['P', 'quote'] };
+const BLOCK_SEL = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,td,th';
+/* list kinds (same set as Oholio Design) and how each one is drawn */
+const LIST_CSS = { disc: 'disc', circle: 'circle', square: 'square', dash: '"–  "', check: '"✓  "', arrow: '"➤  "', decimal: 'decimal', 'decimal-paren': 'decimal-paren', 'upper-roman': 'upper-roman', 'lower-roman': 'lower-roman', 'upper-alpha': 'upper-alpha', 'lower-alpha': 'lower-alpha' };
+const ORDERED_LS = new Set(['decimal', 'decimal-paren', 'upper-roman', 'lower-roman', 'upper-alpha', 'lower-alpha']);
+const LIST_GALLERY = {
+  bullets: [['disc', '•', 'Bullets'], ['circle', '◦', 'Hollow bullets'], ['square', '▪', 'Square bullets'], ['dash', '–', 'Dashes'], ['check', '✓', 'Checkmarks'], ['arrow', '➤', 'Arrows']],
+  numbers: [['decimal', ['1.', '2.', '3.'], 'Numbers'], ['decimal-paren', ['1)', '2)', '3)'], 'Numbers with brackets'], ['upper-roman', ['I.', 'II.', 'III.'], 'Roman numerals'], ['lower-roman', ['i.', 'ii.', 'iii.'], 'Small roman numerals'], ['upper-alpha', ['A.', 'B.', 'C.'], 'Letters'], ['lower-alpha', ['a.', 'b.', 'c.'], 'Small letters']],
+};
+const TOP_BLOCKS = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'TABLE', 'HR', 'BLOCKQUOTE', 'DIV', 'PRE', 'FIGURE']);
+
+/* ---------- storage (browser storage now, files on disk in the desktop app) ---------- */
+/* In the desktop app, documents live as files (see main.js); in a browser, in this browser's storage. */
+const DESK = window.oholioDesktop || null;
+let flushNow = false;
+const LS = (() => { try { const k = '__oh_t'; localStorage.setItem(k, '1'); localStorage.removeItem(k); return localStorage; } catch (e) { return null; } })();
+const mem = {};
+function sget(k) { try { const v = DESK ? DESK.store.get(k) : LS ? LS.getItem(k) : mem[k]; return v == null ? null : JSON.parse(v); } catch (e) { return null; } }
+function sset(k, v) { const s = JSON.stringify(v); try { if (DESK) return DESK.store.set(k, s, flushNow) !== false; if (LS) LS.setItem(k, s); else mem[k] = s; return true; } catch (e) { mem[k] = s; return false; } }
+function sdel(k) { try { if (DESK) DESK.store.del(k); else if (LS) LS.removeItem(k); delete mem[k]; } catch (e) { /* ignore */ } }
+const K_INDEX = 'ohdocs:index', K_PREFS = 'ohdocs:prefs', kDoc = id => 'ohdocs:doc:' + id;
+const hotData = (window.claude && window.claude.hot && window.claude.hot.data) || null;
+let prefs = Object.assign({ theme: 'system', stripCollapsed: false, sort: 'desc', zoom: 1, autosave: true }, sget(K_PREFS) || (hotData && hotData.prefs) || {});
+const savePrefs = () => sset(K_PREFS, prefs);
+let index = sget(K_INDEX) || (hotData && hotData.index) || null;
+const bodies = new Map(hotData && hotData.bodies ? Object.entries(hotData.bodies) : []);
+let warnedStorage = false;
+function storageWarn() { if (warnedStorage) return; warnedStorage = true; toast('Browser storage is full. Export this document to keep a copy.'); }
+const defSettings = () => ({ size: 'letter', orient: 'portrait', margins: 'normal', header: '', footer: '', pageNum: 'none', pageNumFmt: 'page', diffFirst: false });
+function getBody(id) {
+  if (!bodies.has(id)) bodies.set(id, sget(kDoc(id)) || { html: '<p><br></p>', ink: [], comments: [], settings: defSettings() });
+  const b = bodies.get(id);
+  b.settings = Object.assign(defSettings(), b.settings || {}); b.ink = b.ink || []; b.comments = b.comments || [];
+  return b;
+}
+const saveIndex = () => { if (!sset(K_INDEX, index)) storageWarn(); };
+const saveBody = id => { if (!sset(kDoc(id), bodies.get(id))) storageWarn(); };
+try { window.claude && window.claude.hot && window.claude.hot.snapshot && window.claude.hot.snapshot(() => (LS ? {} : { index, prefs, bodies: Object.fromEntries(bodies) })); } catch (e) { /* ignore */ }
+
+function htmlText(html) {
+  const t = document.createElement('template');
+  t.innerHTML = String(html).replace(/<\/(p|h\d|li|td|th|div)>/gi, ' $&');
+  return t.content.textContent.replace(/\s+/g, ' ').trim();
+}
+const tidy = h => h.replace(/>\s*\n\s*</g, '><').trim();
+function createDoc(title, html, loc, extra = {}) {
+  const id = uid(), now = Date.now();
+  bodies.set(id, { html: html || '<p><br></p>', ink: extra.ink || [], comments: extra.comments || [], settings: Object.assign(defSettings(), extra.settings || {}) });
+  index.unshift({ id, title: title || 'Untitled', loc: loc || 'Oholio Docs', created: now, updated: now, opened: now, fav: false, text: htmlText(html || '').slice(0, 4000) });
+  saveBody(id); saveIndex();
+  return id;
+}
+
+/* ---------- sample documents ---------- */
+function seed() {
+  const now = Date.now(), D = 86400000, M = 60000;
+  const at = (days, h, m) => { const d = new Date(now - days * D); if (h != null) d.setHours(h, m, 0, 0); return d.getTime(); };
+  const docs = [
+    { title: 'Welcome to Oholio Docs', loc: 'Oholio Docs', opened: now - 3 * M, fav: true, html: `
+<p class="title">Welcome to Oholio Docs</p>
+<p class="subtitle">A simple word processor from Oholio</p>
+<p>Everything you type saves on its own. The tabs across the top work the way they do in Word: <b>Home</b> for fonts, paragraphs and styles, <b>Insert</b> for tables, pictures, links and page breaks, <b>Draw</b> to write on the page, <b>Layout</b> for margins and page size, <b>References</b> for a table of contents and footnotes, <b>Review</b> for spelling, comments and word count, and <b>View</b> for zoom, focus mode and dark mode.</p>
+<h1>Handy shortcuts</h1>
+<table class="tbl"><tbody>
+<tr><th>Do this</th><th>Mac</th><th>Windows</th></tr>
+<tr><td>Bold, italic, underline</td><td>⌘B, ⌘I, ⌘U</td><td>Ctrl+B, Ctrl+I, Ctrl+U</td></tr>
+<tr><td>Undo and redo</td><td>⌘Z, ⇧⌘Z</td><td>Ctrl+Z, Ctrl+Y</td></tr>
+<tr><td>Find and replace</td><td>⌘F</td><td>Ctrl+F</td></tr>
+<tr><td>Insert a link</td><td>⌘K</td><td>Ctrl+K</td></tr>
+<tr><td>New page</td><td>⌘Enter</td><td>Ctrl+Enter</td></tr>
+<tr><td>Heading 1, 2 or 3</td><td>⌥⌘1, ⌥⌘2, ⌥⌘3</td><td>Ctrl+Alt+1, 2, 3</td></tr>
+</tbody></table>
+<h1>Try it out</h1>
+<ul><li>Select a line and pick a style from the Styles gallery on the Home tab.</li><li>Open the Insert tab and add a table or a picture.</li><li>Switch between light and dark mode with the sun button at the top right.</li></ul>
+<p>Start a list by typing <b>1.</b>, <b>a.</b>, <b>i.</b> or <b>-</b> and a space at the start of a line. Click the Oholio logo at the top left any time to go back to your documents.</p>` },
+    { title: 'Silent Rebellion 12.2.26', loc: 'Batavia Youth › Sermons › Misc.', opened: at(3, 10, 5), html: `
+<p class="title">Silent Rebellion</p>
+<p class="subtitle">Batavia Youth · December 2, 2026</p>
+<p class="quote">“For rebellion is as the sin of witchcraft, and stubbornness is as iniquity and idolatry.” 1 Samuel 15:23</p>
+<h1>Introduction</h1>
+<p>Rebellion is not always loud. Sometimes it looks like doing the right thing on the outside while your heart has already walked away.</p>
+<h1>I. Rebellion that looks like obedience</h1>
+<ul><li>Saul did most of what God said, but not all of it (1 Samuel 15:9).</li><li>Partial obedience is still disobedience.</li></ul>
+<h1>II. Rebellion that lives in the heart</h1>
+<p class="quote">“This people draweth nigh unto me with their mouth, and honoureth me with their lips; but their heart is far from me.” Matthew 15:8</p>
+<ul><li>Eye rolls, the silent treatment and quiet resentment.</li><li>Saying yes while meaning no.</li></ul>
+<h1>III. The way back</h1>
+<p class="quote">“Keep thy heart with all diligence; for out of it are the issues of life.” Proverbs 4:23</p>
+<ol><li>Admit it honestly.</li><li>Surrender it daily.</li><li>Replace it with real obedience.</li></ol>` },
+    { title: 'Managing my Social Media', loc: 'Youth Ministry › Sunday School Lessons › FYP › Week 1', opened: at(11, 15, 42), html: `
+<p class="title">Managing my Social Media</p>
+<p class="subtitle">FYP (For You Preaching) · Week 1</p>
+<p class="quote">“See then that ye walk circumspectly, not as fools, but as wise, Redeeming the time, because the days are evil.” Ephesians 5:15–16</p>
+<h1>Discussion questions</h1>
+<ol><li>How much time do you spend on your phone each day?</li><li>What does your feed say about what you love?</li><li>Who are you following, and where are they leading you?</li></ol>
+<h1>Three filters before you post</h1>
+<table class="tbl"><tbody><tr><th>Filter</th><th>Ask yourself</th></tr><tr><td>True</td><td>Is it honest?</td></tr><tr><td>Kind</td><td>Would I say it to their face?</td></tr><tr><td>Christ-honoring</td><td>Would I be glad for Jesus to read it?</td></tr></tbody></table>` },
+    { title: 'What is the Big Deal with Music?', loc: 'Youth Ministry › Sunday School Lessons › FYP › Week 12', opened: at(11, 15, 30), html: `
+<p class="title">What is the Big Deal with Music?</p>
+<p class="subtitle">FYP (For You Preaching) · Week 12</p>
+<p class="quote">“Let the word of Christ dwell in you richly in all wisdom; teaching and admonishing one another in psalms and hymns and spiritual songs, singing with grace in your hearts to the Lord.” Colossians 3:16</p>
+<h1>Music shapes us</h1>
+<p>What we listen to on repeat becomes what we think about on repeat.</p>
+<ul><li>What do the words say?</li><li>What does the song make me want to do?</li><li>Would I be comfortable singing it in front of Jesus?</li></ul>
+<h1>A filter for your playlist</h1>
+<p class="quote">“Whatsoever things are true, whatsoever things are honest, whatsoever things are just, whatsoever things are pure, whatsoever things are lovely, whatsoever things are of good report; if there be any virtue, and if there be any praise, think on these things.” Philippians 4:8</p>` },
+    { title: 'In Everything Give Thanks 11.18.26', loc: 'Batavia Youth › Sermons › Misc.', opened: at(17, 19, 12), html: `
+<p class="title">In Everything Give Thanks</p>
+<p class="subtitle">Batavia Youth · November 18, 2026</p>
+<p class="quote">“In every thing give thanks: for this is the will of God in Christ Jesus concerning you.” 1 Thessalonians 5:18</p>
+<h1>I. Thankful in every thing</h1>
+<p>Not for every thing, but in every thing. Gratitude is possible even on a hard week.</p>
+<h1>II. Thankfulness is God’s will for you</h1>
+<p>Wondering what God wants from you this week? This verse tells you plainly.</p>
+<h1>III. Make it a habit</h1>
+<ol><li>Write down three things each night.</li><li>Thank someone out loud this week.</li><li>Pray before you complain.</li></ol>` },
+    { title: 'Count the Cost 11.11.26', loc: 'Batavia Youth › Sermons › Misc.', opened: at(24, 18, 50), html: `
+<p class="title">Count the Cost</p>
+<p class="subtitle">Batavia Youth · November 11, 2026</p>
+<p class="quote">“For which of you, intending to build a tower, sitteth not down first, and counteth the cost, whether he have sufficient to finish it?” Luke 14:28</p>
+<h1>I. Following Jesus costs something</h1>
+<p>Jesus never hid the price tag. He wants followers who finish.</p>
+<h1>II. Not following Him costs more</h1>
+<p>Whatever we give up is small next to what we gain in Him.</p>` },
+  ];
+  index = [];
+  for (const d of DESK ? docs.slice(0, 1) : docs) {
+    const id = uid(), html = tidy(d.html);
+    bodies.set(id, { html, ink: [], comments: [], settings: defSettings() });
+    index.push({ id, title: d.title, loc: d.loc, created: d.opened - 3600000, updated: d.opened, opened: d.opened, fav: !!d.fav, text: htmlText(html).slice(0, 4000) });
+    saveBody(id);
+  }
+  saveIndex();
+}
+
+/* ---------- time ---------- */
+function relTime(ts) {
+  const now = new Date(), d = new Date(ts), diff = now - d;
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (diff < 60000) return 'Just now';
+  if (diff < 3600000) return Math.floor(diff / 60000) + 'm ago';
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return Math.floor(diff / 3600000) + 'h ago';
+  if (d.toDateString() === y.toDateString()) return 'Yesterday at ' + time;
+  if (diff < 6 * 86400000) return d.toLocaleDateString([], { weekday: 'short' }) + ' at ' + time;
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/* ---------- theme ----------
+   The viewer may put its own data-theme on the page. Oholio Docs never touches that
+   attribute: the person's own choice lives in data-oh-theme, so the two can't fight. */
+const root = document.documentElement;
+function isDark() {
+  const o = root.getAttribute('data-oh-theme'); if (o) return o === 'dark';
+  const a = root.getAttribute('data-theme'); if (a === 'dark' || a === 'light') return a === 'dark';
+  return matchMedia('(prefers-color-scheme: dark)').matches;
+}
+function themeIcons() {
+  $$('[data-theme-set]').forEach(b => b.classList.toggle('on', b.dataset.themeSet === prefs.theme));
+  const tb = $('#themeBtn'); if (tb) tb.innerHTML = ic(isDark() ? 'moon' : 'sun');
+}
+function applyTheme() {
+  const t = prefs.theme, want = t === 'light' || t === 'dark' ? t : null;
+  if (root.getAttribute('data-oh-theme') !== want) { if (want) root.setAttribute('data-oh-theme', want); else root.removeAttribute('data-oh-theme'); }
+  themeIcons();
+}
+function setTheme(t) { prefs.theme = t; savePrefs(); applyTheme(); }
+new MutationObserver(themeIcons).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', themeIcons);
+
+/* ---------- toast, menus, dialogs ---------- */
+let toastTimer;
+function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms); }
+
+const menuEl = $('#menu');
+let menuState = null;
+function menuItemHTML(it, i) {
+  if (it.sep) return '<div class="msep"></div>';
+  if (it.head) return `<div class="mlabel">${esc(it.head)}</div>`;
+  return `<button class="mi ${it.danger ? 'danger' : ''} ${it.cls || ''}" data-mi="${i}" ${it.style ? `style="${esc(it.style)}"` : ''} role="menuitem">${it.icon ? ic(it.icon) : ''}<span>${esc(it.label)}</span>${it.note ? `<small>${esc(it.note)}</small>` : ''}${it.check ? `<span class="chk">${ic('check')}</span>` : ''}${it.kbd ? `<span class="kbd">${esc(it.kbd)}</span>` : ''}</button>`;
+}
+function openMenu(anchor, content, opts = {}) {
+  const wasSame = menuState && menuState.anchor === anchor;
+  closeMenu();
+  if (wasSame && !opts.force) return;
+  menuEl.innerHTML = Array.isArray(content) ? content.map(menuItemHTML).join('') : content;
+  menuEl.hidden = false;
+  menuState = { anchor, items: Array.isArray(content) ? content : null, onClick: opts.onClick, onHover: opts.onHover };
+  anchor.classList.add('open');
+  const r = anchor.getBoundingClientRect(), m = menuEl.getBoundingClientRect();
+  let left = opts.alignRight ? r.right - m.width : r.left;
+  left = clamp(left, 8, innerWidth - m.width - 8);
+  let top = r.bottom + 6;
+  if (top + m.height > innerHeight - 8) top = Math.max(8, r.top - m.height - 6);
+  menuEl.style.left = left + 'px'; menuEl.style.top = top + 'px';
+  if (opts.onOpen) opts.onOpen(menuEl);
+}
+function closeMenu() { if (!menuState) return; menuState.anchor.classList.remove('open'); menuState = null; menuEl.hidden = true; menuEl.innerHTML = ''; }
+menuEl.addEventListener('mousedown', e => { if (!e.target.closest('input')) e.preventDefault(); });
+menuEl.addEventListener('click', e => {
+  if (!menuState) return;
+  const b = e.target.closest('[data-mi]');
+  if (b && menuState.items) { const it = menuState.items[+b.dataset.mi]; closeMenu(); if (it && it.act) it.act(); return; }
+  if (menuState.onClick) menuState.onClick(e);
+});
+menuEl.addEventListener('mouseover', e => { if (menuState && menuState.onHover) menuState.onHover(e); });
+document.addEventListener('mousedown', e => { if (menuState && !menuEl.contains(e.target) && !menuState.anchor.contains(e.target)) closeMenu(); }, true);
+addEventListener('resize', closeMenu);
+
+const modalEl = $('#modal'), modalBox = $('#modalBox');
+let modalState = null;
+function openModal(html, handlers = {}) {
+  closeMenu();
+  modalBox.innerHTML = html; modalEl.hidden = false;
+  modalState = { handlers };
+  const first = modalBox.querySelector('input, select, textarea, .btn-primary');
+  setTimeout(() => { if (first) { first.focus(); if (first.select) first.select(); } }, 20);
+  return modalBox;
+}
+function closeModal() { if (!modalState) return; const h = modalState.handlers; modalState = null; modalEl.hidden = true; modalBox.innerHTML = ''; if (h.onClose) h.onClose(); }
+modalEl.addEventListener('click', e => {
+  if (e.target === modalEl) { closeModal(); return; }
+  const b = e.target.closest('[data-m]'); if (!b || !modalState) return;
+  const k = b.dataset.m, fn = modalState.handlers[k];
+  if (k === 'cancel') { closeModal(); return; }
+  if (fn) { const keep = fn(modalBox) === false; if (!keep) closeModal(); }
+});
+modalEl.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); closeModal(); }
+  if (e.key === 'Enter' && e.target.tagName === 'INPUT' && modalState && modalState.handlers.ok) { e.preventDefault(); const keep = modalState.handlers.ok(modalBox) === false; if (!keep) closeModal(); }
+});
+const confirmModal = (title, sub, label, fn) => openModal(`<h3>${esc(title)}</h3><p class="sub">${esc(sub)}</p><div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-danger" data-m="ok">${esc(label)}</button></div>`, { ok: fn });
+
+/* ============================================================
+   START SCREEN
+   ============================================================ */
+const H = { view: 'home', list: 'recents', q: '', showAll: false };
+const homeEl = $('#home'), editorEl = $('#editor');
+function pageDims(s) { const z = s.size === 'custom' && s.custom ? [clamp(+s.custom.w || 816, 96, 2112), clamp(+s.custom.h || 1056, 96, 2112)] : (SIZES[s.size] || SIZES.letter); return s.orient === 'landscape' ? [z[1], z[0]] : [z[0], z[1]]; }
+function marginsOf(s) { return (s.margins && typeof s.margins === 'object') ? s.margins : (MARGINS[s.margins] || MARGINS.normal); }
+function matchesQ(d) { if (!H.q) return true; const q = H.q.toLowerCase(); return d.title.toLowerCase().includes(q) || (d.text || '').toLowerCase().includes(q); }
+function cardHTML(d) {
+  const b = getBody(d.id), s = b.settings, [W, Hh] = pageDims(s), m = marginsOf(s);
+  return `<div class="card" role="button" tabindex="0" data-open="${esc(d.id)}" title="${esc(d.title)}"><div class="thumb"><div class="mini-page" data-w="${W}" style="width:${W}px;height:${Hh}px"><div class="dc" style="padding:${m.t}px ${m.r}px 0 ${m.l}px">${b.html}</div></div>${d.fav ? `<span class="fav-badge">${ic('star')}</span>` : ''}</div><div class="t-title">${esc(d.title)}</div><div class="t-meta">${esc(relTime(d.opened))}</div></div>`;
+}
+function rowHTML(d) {
+  const when = esc(relTime(d.opened));
+  return `<div class="dt-row" role="row" tabindex="0" data-open="${esc(d.id)}"><span>${FILE_IC}</span><span class="dt-name"><b>${esc(d.title)}</b><span class="dt-path">${esc(d.loc)}<span class="dt-when-sm"> · ${when}</span></span></span><span class="dt-when">${when}</span><span class="row-acts"><button class="row-btn ${d.fav ? 'fav' : ''}" data-fav="${esc(d.id)}" title="${d.fav ? 'Remove from Favorites' : 'Add to Favorites'}" aria-label="${d.fav ? 'Remove from Favorites' : 'Add to Favorites'}">${ic('star')}</button><button class="row-btn" data-more="${esc(d.id)}" title="More options" aria-label="More options">${ic('ellipsis')}</button></span></div>`;
+}
+function renderHome() {
+  $$('.rail-btn[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === H.view));
+  const stripSec = $('#stripSec');
+  stripSec.hidden = H.view !== 'home';
+  stripSec.classList.toggle('collapsed', !!prefs.stripCollapsed);
+  $('#stripToggle').setAttribute('aria-expanded', String(!prefs.stripCollapsed));
+  const all = [...index].filter(matchesQ);
+  if (H.view === 'home') {
+    const recent = [...all].sort((a, b) => b.opened - a.opened).slice(0, 12);
+    $('#strip').innerHTML = recent.length ? recent.map(cardHTML).join('') : `<div class="strip-empty">${H.q ? 'No documents match your search.' : 'You have no documents yet.'}<button class="btn btn-primary" data-act="new">${ic('plus')}New document</button></div>`;
+    $$('#strip .mini-page').forEach(p => { p.style.transform = `scale(${164 / +p.dataset.w})`; });
+  }
+  const kind = H.view === 'home' ? H.list : H.view;
+  $('#pills').hidden = H.view !== 'home';
+  $$('#pills .pill').forEach(p => { p.classList.toggle('on', p.dataset.list === H.list); p.setAttribute('aria-selected', String(p.dataset.list === H.list)); });
+  const lt = $('#listTitle'); lt.hidden = H.view === 'home'; lt.textContent = H.view === 'favorites' ? 'Favorites' : 'Recent documents';
+  all.sort((a, b) => prefs.sort === 'asc' ? a.opened - b.opened : b.opened - a.opened);
+  const rows = kind === 'favorites' ? all.filter(d => d.fav) : all;
+  const limit = H.view === 'home' && !H.showAll ? 10 : Infinity;
+  $('#listCount').textContent = H.view === 'home' ? '' : `${rows.length} ${rows.length === 1 ? 'document' : 'documents'}`;
+  $('#sortBtn').classList.toggle('asc', prefs.sort === 'asc');
+  $('#docRows').innerHTML = rows.length ? rows.slice(0, limit).map(rowHTML).join('')
+    : `<div class="list-empty">${H.q ? '<b>Nothing found</b>Try a different word.' : kind === 'favorites' ? '<b>No favorites yet</b>Click the star next to a document to keep it here.' : '<b>No documents yet</b>Click New document to start writing.'}</div>`;
+  $('#moreDocs').hidden = rows.length <= limit;
+}
+function showHome() {
+  root.classList.remove('editing');
+  if (E.id) { saveNow(); stopRead(); closeFind(); hideImgPop(); }
+  E.id = null; E.meta = null; E.body = null;
+  editorEl.hidden = true; homeEl.hidden = false;
+  document.title = 'Oholio Docs';
+  renderHome();
+}
+function toggleFav(id) { const d = index.find(x => x.id === id); if (!d) return; d.fav = !d.fav; saveIndex(); renderHome(); toast(d.fav ? 'Added to Favorites' : 'Removed from Favorites'); }
+function nextUntitled() { let n = 1; const names = new Set(index.map(d => d.title)); while (names.has('Document' + n)) n++; return 'Document' + n; }
+function newDoc() { const id = createDoc(nextUntitled(), '<p><br></p>', 'Oholio Docs'); openDoc(id); }
+function renameDoc(id) {
+  const d = index.find(x => x.id === id); if (!d) return;
+  openModal(`<h3>Rename</h3><div class="field"><label for="rnIn">Document name</label><input id="rnIn" value="${esc(d.title)}" maxlength="140"></div><div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">Rename</button></div>`, {
+    ok: box => { const v = box.querySelector('#rnIn').value.trim(); if (!v) return false; d.title = v; d.updated = Date.now(); saveIndex(); if (E.id === id) { $('#docTitle').value = v; document.title = v + ' · Oholio Docs'; } else renderHome(); }
+  });
+}
+function duplicateDoc(id) {
+  const d = index.find(x => x.id === id); if (!d) return;
+  const b = getBody(id);
+  const nid = createDoc('Copy of ' + d.title, b.html, d.loc, JSON.parse(JSON.stringify({ ink: b.ink, comments: b.comments, settings: b.settings })));
+  if (!E.id) renderHome();
+  return nid;
+}
+function deleteDoc(id) {
+  const d = index.find(x => x.id === id); if (!d) return;
+  confirmModal('Delete this document?', `“${d.title}” will be removed from Oholio Docs. This can’t be undone.`, 'Delete', () => {
+    index = index.filter(x => x.id !== id); bodies.delete(id); sdel(kDoc(id)); saveIndex();
+    if (E.id === id) { E.id = null; showHome(); } else renderHome();
+    toast('Document deleted');
+  });
+}
+function rowMenu(anchor, id) {
+  const d = index.find(x => x.id === id); if (!d) return;
+  openMenu(anchor, [
+    { label: 'Open', icon: 'file-text', act: () => openDoc(id) },
+    { label: 'Rename', icon: 'pencil', act: () => renameDoc(id) },
+    { label: 'Make a copy', icon: 'copy', act: () => duplicateDoc(id) },
+    { label: d.fav ? 'Remove from Favorites' : 'Add to Favorites', icon: 'star', act: () => toggleFav(id) },
+    { sep: true },
+    { label: 'Delete', icon: 'trash-2', danger: true, act: () => deleteDoc(id) },
+  ], { alignRight: true });
+}
+$('#homeSearch').addEventListener('input', e => { H.q = e.target.value.trim(); H.showAll = false; renderHome(); });
+$('#stripToggle').addEventListener('click', () => { prefs.stripCollapsed = !prefs.stripCollapsed; savePrefs(); renderHome(); });
+$('#stripPrev').addEventListener('click', () => $('#strip').scrollBy({ left: -$('#strip').clientWidth * 0.8, behavior: 'smooth' }));
+$('#stripNext').addEventListener('click', () => $('#strip').scrollBy({ left: $('#strip').clientWidth * 0.8, behavior: 'smooth' }));
+$('#sortBtn').addEventListener('click', () => { prefs.sort = prefs.sort === 'asc' ? 'desc' : 'asc'; savePrefs(); renderHome(); });
+$('#moreDocs').addEventListener('click', () => { H.showAll = true; renderHome(); });
+$('#strip').addEventListener('keydown', e => { const c = e.target.closest('.card'); if (c && e.target === c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDoc(c.dataset.open); } });
+$('#docRows').addEventListener('keydown', e => { const r = e.target.closest('.dt-row'); if (r && e.target === r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDoc(r.dataset.open); } });
+homeEl.addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); homeEl.classList.add('dropping'); } });
+homeEl.addEventListener('dragleave', e => { if (e.target === homeEl || !homeEl.contains(e.relatedTarget)) homeEl.classList.remove('dropping'); });
+homeEl.addEventListener('drop', e => { e.preventDefault(); homeEl.classList.remove('dropping'); const f = [...(e.dataTransfer?.files || [])]; if (f.length) importFiles(f); });
+
+/* ============================================================
+   EDITOR
+   ============================================================ */
+const docEl = $('#doc'), zoomerEl = $('#zoomer'), pagesEl = $('#pages'), sheetsEl = $('#sheets'), inkEl = $('#ink'), canvasEl = $('#canvas');
+const E = { id: null, meta: null, body: null, tab: 'home', tool: 'select', inkColor: '#1b1c22', hlColor: '#ffe14d', inkW: 4, view: 'print', zoom: prefs.zoom || 1, zoomMode: null, pages: 1, savedRange: null, painter: null, fore: '#e5484d', hilite: '#ffff00', lastSize: 12, spell: true, marks: false, darkpage: false, img: null };
+
+/* selection helpers */
+const getRange = () => { const s = getSelection(); return s && s.rangeCount ? s.getRangeAt(0) : null; };
+const setRange = r => { const s = getSelection(); s.removeAllRanges(); s.addRange(r); };
+const selInDoc = () => { const r = getRange(); return !!(r && docEl.contains(r.commonAncestorContainer)); };
+const elOf = n => (n && n.nodeType === 1 ? n : n && n.parentElement);
+function selStartEl() {
+  const r = getRange(); if (!r) return null;
+  let n = r.startContainer;
+  if (n.nodeType === 1 && n.childNodes[r.startOffset] && n.childNodes[r.startOffset].nodeType === 1 && n !== docEl) n = n.childNodes[r.startOffset];
+  const el = elOf(n);
+  return el && docEl.contains(el) ? el : (el === docEl ? docEl.firstElementChild : null);
+}
+function closestIn(n, sel) { const el = elOf(n); const c = el && el.closest(sel); return c && docEl.contains(c) && c !== docEl ? c : null; }
+const closestBlock = n => closestIn(n, BLOCK_SEL);
+function topBlock(n) { let el = elOf(n); if (!el || !docEl.contains(el) || el === docEl) return null; while (el.parentElement !== docEl) el = el.parentElement; return el; }
+function placeCaret(el, off = 0) { const r = document.createRange(); r.setStart(el, Math.min(off, el.childNodes.length || (el.nodeType === 3 ? el.data.length : 0))); r.collapse(true); docEl.focus({ preventScroll: true }); setRange(r); }
+function restoreSel() {
+  if (selInDoc()) { if (document.activeElement !== docEl) docEl.focus({ preventScroll: true }); return; }
+  docEl.focus({ preventScroll: true });
+  if (E.savedRange && docEl.contains(E.savedRange.startContainer)) setRange(E.savedRange);
+  else if (docEl.firstElementChild) placeCaret(docEl.firstElementChild, 0);
+}
+function selBlocks() {
+  const r = getRange(); if (!r || !docEl.contains(r.commonAncestorContainer)) return [];
+  const out = [];
+  for (const b of docEl.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,blockquote,pre')) {
+    if (b.closest('.toc')) continue;
+    if (r.intersectsNode(b) && !b.querySelector('p,h1,h2,h3,h4,li')) out.push(b);
+  }
+  if (!out.length) { const b = closestIn(r.startContainer, 'p,h1,h2,h3,h4,h5,h6,li,blockquote,pre'); if (b) out.push(b); }
+  return out;
+}
+function boundary() { const r = getRange(); return r && docEl.contains(r.commonAncestorContainer) ? { sc: r.startContainer, so: r.startOffset, ec: r.endContainer, eo: r.endOffset } : null; }
+function setBoundary(b, map) {
+  if (!b) return;
+  const fix = n => (map && map.get(n)) || n;
+  try { const r = document.createRange(); const sc = fix(b.sc), ec = fix(b.ec); r.setStart(sc, Math.min(b.so, sc.nodeType === 3 ? sc.data.length : sc.childNodes.length)); r.setEnd(ec, Math.min(b.eo, ec.nodeType === 3 ? ec.data.length : ec.childNodes.length)); setRange(r); } catch (e) { /* ignore */ }
+}
+function nodePath(n) { const p = []; while (n && n !== docEl) { const par = n.parentNode; if (!par) return null; p.unshift([...par.childNodes].indexOf(n)); n = par; } return n === docEl ? p : null; }
+function fromPath(p) { let n = docEl; for (const i of p) { n = n.childNodes[i]; if (!n) return null; } return n; }
+function selPath() { const s = getSelection(); if (!s.rangeCount || !docEl.contains(s.anchorNode)) return null; return { a: nodePath(s.anchorNode), ao: s.anchorOffset, f: nodePath(s.focusNode), fo: s.focusOffset }; }
+function setSelPath(p) {
+  docEl.focus({ preventScroll: true });
+  const a = p && p.a && fromPath(p.a), f = p && p.f && fromPath(p.f);
+  if (!a || !f) { const last = docEl.lastElementChild; if (last) placeCaret(last, last.childNodes.length); return; }
+  try { getSelection().setBaseAndExtent(a, Math.min(p.ao, a.nodeType === 3 ? a.data.length : a.childNodes.length), f, Math.min(p.fo, f.nodeType === 3 ? f.data.length : f.childNodes.length)); } catch (e) { /* ignore */ }
+}
+function textSegs(range) {
+  const segs = [], rootN = range.commonAncestorContainer;
+  if (rootN.nodeType === 3) { if (range.endOffset > range.startOffset) segs.push({ n: rootN, s: range.startOffset, e: range.endOffset }); return segs; }
+  const w = document.createTreeWalker(rootN, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) {
+    if (!range.intersectsNode(n) || n.parentElement.closest('[contenteditable="false"]')) continue;
+    const s = n === range.startContainer ? range.startOffset : 0, e = n === range.endContainer ? range.endOffset : n.data.length;
+    if (e > s) segs.push({ n, s, e });
+  }
+  return segs;
+}
+function wrapRange(range, make) {
+  const segs = textSegs(range); let first = null, last = null;
+  for (const { n, s, e } of segs) {
+    let t = n; if (s > 0) t = t.splitText(s);
+    if (e - s < t.data.length) t.splitText(e - s);
+    const w = make(); t.before(w); w.appendChild(t); first = first || w; last = w;
+  }
+  if (first) { const r = document.createRange(); r.setStartBefore(first); r.setEndAfter(last); setRange(r); }
+  return first;
+}
+
+/* ---------- open / save ---------- */
+function openDoc(id) {
+  const meta = index.find(d => d.id === id); if (!meta) return;
+  closeMenu();
+  E.id = id; E.meta = meta; E.body = getBody(id);
+  meta.opened = Date.now(); saveIndex();
+  homeEl.hidden = true; editorEl.hidden = false; root.classList.add('editing');
+  $('#docTitle').value = meta.title; document.title = meta.title + ' · Oholio Docs';
+  docEl.innerHTML = E.body.html || '<p><br></p>';
+  normalizeDoc();
+  setTool('select'); closeFind(); hideImgPop(); setTab('home');
+  setViewMode('print', true);
+  renderInk(); renderComments(); renderNav();
+  hist.reset();
+  setSaveState('saved');
+  autoZoom(); paginate();
+  canvasEl.scrollTop = 0;
+  const first = docEl.querySelector('p,h1,h2,h3,li,td') || docEl.firstElementChild;
+  if (first) placeCaret(first, 0);
+  exec('defaultParagraphSeparator', 'p'); exec('styleWithCSS', true);
+  updateUI(); updateStats();
+}
+let saveTimer = null;
+function setSaveState(s) {
+  const el = $('#saveState');
+  el.classList.toggle('unsaved', s === 'unsaved');
+  el.innerHTML = s === 'saved' ? `${ic('circle-check')}<span>Saved</span>` : s === 'saving' ? '<span>Saving…</span>' : `${ic('info')}<span>Not saved</span>`;
+}
+function scheduleSave() {
+  if (!E.id) return;
+  if (!prefs.autosave) { setSaveState('unsaved'); return; }
+  setSaveState('saving'); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700);
+}
+function saveNow(now) {
+  clearTimeout(saveTimer); if (!E.id) return;
+  E.body.html = cleanHTML();
+  E.meta.updated = Date.now();
+  E.meta.text = (docEl.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 4000);
+  flushNow = now === true;
+  try { saveBody(E.id); saveIndex(); } finally { flushNow = false; }
+  setSaveState('saved');
+}
+function cleanHTML(forExport) {
+  const c = docEl.cloneNode(true);
+  for (const el of c.querySelectorAll('[data-push]')) { el.style.marginTop = el.dataset.omt || ''; el.removeAttribute('data-push'); el.removeAttribute('data-omt'); if (!el.getAttribute('style')) el.removeAttribute('style'); }
+  c.querySelectorAll('img.sel, .cmt.active').forEach(x => { x.classList.remove('sel', 'active'); if (!x.className) x.removeAttribute('class'); });
+  if (forExport) {
+    c.querySelectorAll('span.cmt').forEach(s => s.replaceWith(...s.childNodes));
+    c.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable'));
+  }
+  return c.innerHTML;
+}
+
+/* ---------- undo history (snapshots) ---------- */
+const hist = {
+  stack: [], i: -1, timer: null,
+  snap() { return { html: cleanHTML(), ink: JSON.stringify(E.body.ink), cm: JSON.stringify(E.body.comments), sel: selPath() }; },
+  reset() { clearTimeout(this.timer); this.timer = null; this.stack = [this.snap()]; this.i = 0; this.btns(); },
+  schedule() { clearTimeout(this.timer); this.timer = setTimeout(() => this.commit(), 450); },
+  commit() {
+    clearTimeout(this.timer); this.timer = null; if (!E.id) return;
+    const s = this.snap(), cur = this.stack[this.i];
+    if (cur && cur.html === s.html && cur.ink === s.ink && cur.cm === s.cm) { cur.sel = s.sel; return; }
+    this.stack.splice(this.i + 1); this.stack.push(s);
+    if (this.stack.length > 300) this.stack.shift();
+    this.i = this.stack.length - 1; this.btns();
+  },
+  flush() { if (this.timer) this.commit(); },
+  undo() { this.flush(); if (this.i <= 0) return; this.i--; this.load(this.stack[this.i]); },
+  redo() { this.flush(); if (this.i >= this.stack.length - 1) return; this.i++; this.load(this.stack[this.i]); },
+  load(s) { docEl.innerHTML = s.html; E.body.ink = JSON.parse(s.ink); E.body.comments = JSON.parse(s.cm); renderInk(); renderComments(); setSelPath(s.sel); afterChange({ noHist: true }); this.btns(); updateUI(); },
+  btns() { $('#undoBtn').disabled = this.i <= 0; $('#redoBtn').disabled = this.i >= this.stack.length - 1; },
+};
+
+/* ---------- change pipeline ---------- */
+function afterChange(o = {}) {
+  normalizeDoc(); renumberNotes(); fixSizes();
+  schedulePaginate();
+  if (!o.noHist) hist.schedule();
+  scheduleSave(); scheduleStats();
+  if (F.open) scheduleFind();
+  if (!$('#cmtPane').hidden) scheduleCmtRender();
+}
+function docCmd(fn) {
+  return (...a) => {
+    if (!E.id) return;
+    restoreSel(); hist.flush(); resetPushes();
+    const r = fn(...a);
+    afterChange({ noHist: true }); hist.commit(); updateUI();
+    return r;
+  };
+}
+function normalizeDoc() {
+  let changed = false; const b = boundary(); const map = new Map();
+  let run = null;
+  for (const n of [...docEl.childNodes]) {
+    if (n.nodeType === 8) { n.remove(); continue; }
+    if (n.nodeType === 3 && !n.data.trim() && (n.data.includes('\n') || !n.data.length)) { n.remove(); continue; }
+    if (n.nodeType === 1 && TOP_BLOCKS.has(n.tagName)) {
+      run = null;
+      if (n.tagName === 'DIV' && !n.className && !n.hasAttribute('contenteditable')) { const p = document.createElement('p'); if (n.getAttribute('style')) p.setAttribute('style', n.getAttribute('style')); p.append(...n.childNodes); n.replaceWith(p); map.set(n, p); changed = true; }
+      continue;
+    }
+    if (!run) { run = document.createElement('p'); n.before(run); }
+    run.appendChild(n); changed = true;
+  }
+  if (!docEl.firstElementChild) { docEl.innerHTML = '<p><br></p>'; placeCaret(docEl.firstElementChild, 0); return; }
+  const last = docEl.lastElementChild;
+  if (/^(TABLE|HR)$/.test(last.tagName) || last.matches('.pgbreak,.toc')) { docEl.appendChild(Object.assign(document.createElement('p'), { innerHTML: '<br>' })); }
+  if (changed) setBoundary(b, map);
+}
+function fixSizes() {
+  for (const el of docEl.querySelectorAll('span[style*="xxx-large"]')) el.style.fontSize = E.lastSize + 'pt';
+  for (const el of docEl.querySelectorAll('font[size="7"]')) { const s = document.createElement('span'); s.style.fontSize = E.lastSize + 'pt'; s.append(...el.childNodes); el.replaceWith(s); }
+}
+
+/* ---------- pagination ---------- */
+let pagRAF = 0;
+function schedulePaginate() { if (!pagRAF) pagRAF = requestAnimationFrame(() => { pagRAF = 0; paginate(); }); }
+function resetPushes() {
+  for (const el of docEl.querySelectorAll('[data-push]')) { el.style.marginTop = el.dataset.omt || ''; el.removeAttribute('data-push'); el.removeAttribute('data-omt'); if (!el.getAttribute('style')) el.removeAttribute('style'); }
+}
+function units() {
+  const out = [];
+  const addList = list => { for (const c of list.children) { if (c.tagName === 'UL' || c.tagName === 'OL') addList(c); else out.push(c); } };
+  for (const el of docEl.children) {
+    if ((el.tagName === 'UL' || el.tagName === 'OL') && el.children.length) { addList(el); continue; }
+    out.push(el);
+  }
+  return out;
+}
+function paginate() {
+  if (!E.id || editorEl.hidden) return;
+  const s = E.body.settings, [W, Hh] = pageDims(s), m = marginsOf(s);
+  const web = E.view === 'web';
+  const pw = web ? Math.max(320, Math.min(canvasEl.clientWidth - 48, 1040)) : W;
+  const zf = web ? 1 : E.zoom;
+  const scrollTop = canvasEl.scrollTop;
+  pagesEl.style.width = pw + 'px';
+  pagesEl.style.transform = zf === 1 ? '' : `scale(${zf})`;
+  zoomerEl.style.width = (pw * zf) + 'px';
+  pagesEl.classList.toggle('web', web);
+  docEl.style.padding = web ? '48px clamp(20px, 6vw, 72px)' : `${m.t}px ${m.r}px ${m.b}px ${m.l}px`;
+  resetPushes();
+  docEl.style.minHeight = '';
+  pagesEl.style.height = '';
+  if (web) { E.pages = 1; sheetsEl.innerHTML = ''; zoomerEl.style.height = ''; afterPaginate(); return; }
+  const stride = Hh + GAP;
+  const pr = pagesEl.getBoundingClientRect();
+  const z = pr.width / W || 1, base = pr.top;
+  const top = el => (el.getBoundingClientRect().top - base) / z;
+  const bot = el => (el.getBoundingClientRect().bottom - base) / z;
+  const avail = Hh - m.t - m.b;
+  const pushTo = (el, target) => {
+    if (!el.dataset.push) { el.dataset.omt = el.style.marginTop || ''; el.dataset.push = '1'; }
+    for (let k = 0; k < 3; k++) {
+      const cur = parseFloat(getComputedStyle(el).marginTop) || 0, d = target - top(el);
+      if (Math.abs(d) < 0.5) break;
+      el.style.marginTop = (cur + d) + 'px';
+    }
+  };
+  let forcePage = -1, lastBottom = m.t;
+  for (const el of units()) {
+    if (el.classList.contains('pgbreak')) { forcePage = Math.max(0, Math.floor(top(el) / stride)); continue; }
+    const t = top(el), b = bot(el), h = b - t;
+    const pg = Math.max(0, Math.floor(t / stride));
+    const cTop = pg * stride + m.t, cBot = pg * stride + Hh - m.b;
+    let target = null;
+    if (forcePage >= 0) { const ft = (forcePage + 1) * stride + m.t; if (t < ft - 0.5) target = ft; forcePage = -1; }
+    else if (t >= cBot - 1) target = (pg + 1) * stride + m.t;
+    else if (pg > 0 && t < cTop - 0.5) target = cTop;
+    else if (b > cBot + 0.5 && h <= avail && t > cTop + 0.5) target = (pg + 1) * stride + m.t;
+    if (target != null) pushTo(el, target);
+    lastBottom = Math.max(lastBottom, bot(el));
+  }
+  let n = Math.max(1, Math.floor((lastBottom - 1) / stride) + 1);
+  if (forcePage >= 0) n = Math.max(n, forcePage + 2);
+  E.pages = n;
+  const total = n * stride - GAP;
+  pagesEl.style.height = total + 'px';
+  docEl.style.minHeight = total + 'px';
+  zoomerEl.style.height = (total * zf) + 'px';
+  if (canvasEl.scrollTop !== scrollTop) canvasEl.scrollTop = scrollTop;
+  renderSheets(n, W, Hh, m, s);
+  // table of contents page numbers follow the layout
+  for (const row of docEl.querySelectorAll('.toc-row')) {
+    const h = docEl.querySelector(`:is(h1,h2,h3,h4,h5,h6)[data-hid="${CSS.escape(row.dataset.hid || '')}"]`);
+    const num = row.querySelector('.toc-n');
+    if (num) num.textContent = h ? String(Math.floor(top(h) / stride) + 1) : '–';
+  }
+  afterPaginate();
+}
+function afterPaginate() { updateStats(); if (!$('#navPane').hidden) renderNav(); if (E.img) positionImgPop(); }
+function pageNumText(i, n, s) {
+  if (s.pageNum === 'none') return '';
+  return s.pageNumFmt === 'num' ? String(i) : s.pageNumFmt === 'of' ? `Page ${i} of ${n}` : `Page ${i}`;
+}
+function renderSheets(n, W, Hh, m, s) {
+  const stride = Hh + GAP; let html = '';
+  for (let i = 0; i < n; i++) {
+    let hf = '';
+    const show = !(s.diffFirst && i === 0);
+    const num = show ? pageNumText(i + 1, n, s) : '';
+    const hdrTop = Math.max(16, m.t / 2 - 8), ftrBot = Math.max(16, m.b / 2 - 8);
+    const topNum = s.pageNum === 'top-right' ? num : '';
+    if (show && (s.header || topNum)) hf += `<div class="hf ftr" style="top:${hdrTop}px;left:${m.l}px;right:${m.r}px"><span class="f-l">${esc(s.header)}</span><span class="f-c"></span><span class="f-r">${esc(topNum)}</span></div>`;
+    const pos = s.pageNum;
+    const fl = pos === 'left' ? num : (pos === 'center' ? s.footer : (s.footer && pos !== 'left' ? s.footer : ''));
+    const fc = pos === 'center' ? num : '';
+    const fr = pos === 'right' ? num : (pos === 'left' && s.footer ? s.footer : '');
+    if (show && (fl || fc || fr)) hf += `<div class="hf ftr" style="bottom:${ftrBot}px;left:${m.l}px;right:${m.r}px"><span class="f-l">${esc(fl)}</span><span class="f-c">${esc(fc)}</span><span class="f-r">${esc(fr)}</span></div>`;
+    html += `<div class="sheet" style="top:${i * stride}px;height:${Hh}px">${hf}</div>`;
+  }
+  sheetsEl.innerHTML = html;
+}
+
+/* ---------- zoom & views ---------- */
+function fitWidth() { const [W] = pageDims(E.body.settings); return (canvasEl.clientWidth - (innerWidth < 760 ? 16 : 56)) / W; }
+function fitPage() { const [, Hh] = pageDims(E.body.settings); return Math.min(fitWidth(), (canvasEl.clientHeight - 60) / Hh); }
+function applyZoom() {
+  const z = Math.round(E.zoom * 100);
+  $('#zoomRange').value = z; $('#zoomPct').textContent = z + '%';
+  schedulePaginate();
+}
+function setZoom(z, mode = null) { E.zoomMode = mode; E.zoom = clamp(Math.round(z * 100) / 100, 0.25, 3); if (!mode) { prefs.zoom = E.zoom; savePrefs(); } applyZoom(); }
+function autoZoom() { const fw = fitWidth(); if (fw > 0 && fw < (prefs.zoom || 1)) { E.zoom = clamp(fw, 0.25, 3); E.zoomMode = 'width'; } else { E.zoom = prefs.zoom || 1; E.zoomMode = null; } applyZoom(); }
+function setViewMode(v, quiet) {
+  E.view = v;
+  $$('[data-cmd="view-print"]').forEach(b => b.classList.toggle('on', v === 'print'));
+  $$('[data-cmd="view-web"]').forEach(b => b.classList.toggle('on', v === 'web'));
+  if (!quiet) schedulePaginate();
+}
+function toggleFocus(on) {
+  const isOn = on ?? !editorEl.classList.contains('focus-mode');
+  editorEl.classList.toggle('focus-mode', isOn);
+  if (isOn) toast('Focus mode. Press Esc to leave.');
+  requestAnimationFrame(() => { if (E.zoomMode === 'width') setZoom(fitWidth(), 'width'); schedulePaginate(); });
+  restoreSel();
+}
+addEventListener('resize', () => {
+  if (!E.id) return;
+  if (E.zoomMode === 'width') setZoom(fitWidth(), 'width');
+  else if (E.zoomMode === 'page') setZoom(fitPage(), 'page');
+  else if (fitWidth() < E.zoom) setZoom(fitWidth(), 'width');
+  schedulePaginate(); hideImgPop();
+});
+
+/* ---------- ribbon UI state ---------- */
+function setOn(cmd, on) { $$(`[data-cmd="${cmd}"]`).forEach(b => { b.classList.toggle('on', !!on); b.setAttribute('aria-pressed', String(!!on)); }); }
+function qState(c) { try { return document.queryCommandState(c); } catch (e) { return false; } }
+const cleanFont = f => (f || '').split(',')[0].replace(/["']/g, '').trim();
+const fmtPt = v => { const r = Math.round(v * 2) / 2; return String(r % 1 ? r : Math.round(r)); };
+let uiRAF = 0;
+function scheduleUI() { if (!uiRAF) uiRAF = requestAnimationFrame(() => { uiRAF = 0; updateUI(); }); }
+function updateUI() {
+  if (!E.id || editorEl.hidden || !selInDoc()) return;
+  for (const [c, q] of [['bold', 'bold'], ['italic', 'italic'], ['underline', 'underline'], ['strike', 'strikeThrough'], ['sub', 'subscript'], ['sup', 'superscript'], ['ul', 'insertUnorderedList'], ['ol', 'insertOrderedList'], ['align-left', 'justifyLeft'], ['align-center', 'justifyCenter'], ['align-right', 'justifyRight'], ['align-justify', 'justifyFull']]) setOn(c, qState(q));
+  const el = selStartEl();
+  if (el) {
+    const cs = getComputedStyle(el);
+    $('#fontLabel').textContent = cleanFont(cs.fontFamily);
+    if (document.activeElement !== $('#sizeInput')) $('#sizeInput').value = fmtPt(parseFloat(cs.fontSize) * 0.75);
+    const b = closestIn(el, 'p,h1,h2,h3');
+    let key = 'normal';
+    if (b) { if (/^H[123]$/.test(b.tagName)) key = b.tagName.toLowerCase(); else for (const k of ['title', 'subtitle', 'quote', 'nospace']) if (b.classList.contains(k)) key = k; }
+    $$('.sty').forEach(s => s.classList.toggle('on', !!b && s.dataset.style === key));
+    const blk = closestIn(el, BLOCK_SEL);
+    if (blk && E.tab === 'layout') {
+      const bcs = getComputedStyle(blk);
+      const mt = blk.dataset.push ? (parseFloat(blk.dataset.omt) || 0) : parseFloat(bcs.marginTop);
+      if (document.activeElement.dataset.para == null) {
+        $('#indL').value = +(parseFloat(bcs.marginLeft) / 96).toFixed(2); $('#indR').value = +(parseFloat(bcs.marginRight) / 96).toFixed(2);
+        $('#spB').value = Math.round(mt * 0.75); $('#spA').value = Math.round(parseFloat(bcs.marginBottom) * 0.75);
+      }
+    }
+    const inTable = !!closestIn(el, 'td,th');
+    $('#tableTab').hidden = !inTable;
+    if (!inTable && E.tab === 'table') setTab('home');
+  }
+  updateStatsPage();
+}
+function setTab(t) {
+  E.tab = t;
+  $$('.tab[data-tab]').forEach(b => { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-selected', String(b.dataset.tab === t)); });
+  $$('.rb-panel').forEach(p => { p.hidden = p.dataset.panel !== t; });
+  if (t === 'draw') renderDrawControls();
+  if (t === 'layout') updateUI();
+}
+
+/* ---------- status bar ---------- */
+const countWords = t => (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length;
+let statsTimer = null;
+function scheduleStats() { clearTimeout(statsTimer); statsTimer = setTimeout(updateStats, 250); }
+function updateStats() {
+  if (!E.id) return;
+  const total = countWords(docEl.innerText || '');
+  const sel = selInDoc() && !getRange().collapsed ? countWords(String(getSelection())) : 0;
+  $('#sbWords').textContent = sel ? `${sel} of ${total} words` : `${total} ${total === 1 ? 'word' : 'words'}`;
+  updateStatsPage();
+}
+function caretPage() {
+  if (E.view === 'web') return 1;
+  const r = getRange(); if (!r || !docEl.contains(r.startContainer)) return 1;
+  let rect = r.getClientRects()[0];
+  if (!rect) { const el = selStartEl(); rect = el && el.getBoundingClientRect(); }
+  if (!rect) return 1;
+  const [W, Hh] = pageDims(E.body.settings), pr = pagesEl.getBoundingClientRect(), z = pr.width / W;
+  return clamp(Math.floor(((rect.top - pr.top) / z) / (Hh + GAP)) + 1, 1, E.pages);
+}
+function updateStatsPage() { $('#sbPage').textContent = `Page ${caretPage()} of ${E.pages}`; }
+function goToPage(n) {
+  const [W, Hh] = pageDims(E.body.settings), z = pagesEl.getBoundingClientRect().width / W;
+  canvasEl.scrollTo({ top: zoomerEl.offsetTop + (n - 1) * (Hh + GAP) * z - 12, behavior: 'smooth' });
+}
+
+/* ---------- block styles ---------- */
+function setStyle(name) {
+  const st = STYLES[name]; if (!st) return;
+  let blocks = selBlocks();
+  if (blocks.some(b => b.tagName === 'LI') && name !== 'normal') {
+    const ol = closestIn(blocks.find(b => b.tagName === 'LI'), 'ol');
+    exec(ol ? 'insertOrderedList' : 'insertUnorderedList');
+    blocks = selBlocks();
+  }
+  const b0 = boundary(), map = new Map();
+  for (const b of blocks) {
+    if (b.tagName === 'LI' || b.closest('.endnotes')) continue;
+    let el = b;
+    if (b.tagName !== st[0]) {
+      el = document.createElement(st[0]);
+      for (const a of b.attributes) if (a.name !== 'class' && a.name !== 'data-hid') el.setAttribute(a.name, a.value);
+      el.append(...b.childNodes); b.replaceWith(el); map.set(b, el);
+    }
+    el.removeAttribute('class');
+    if (st[1]) el.className = st[1];
+  }
+  setBoundary(b0, map);
+}
+function indent(dir) {
+  if (closestIn(selStartEl(), 'li')) { exec(dir > 0 ? 'indent' : 'outdent'); return; }
+  for (const b of selBlocks()) {
+    if (b.closest('td,th')) continue;
+    const v = Math.max(0, (parseFloat(b.style.marginLeft) || 0) + dir * 48);
+    b.style.marginLeft = v ? v + 'px' : '';
+    if (!b.getAttribute('style')) b.removeAttribute('style');
+  }
+}
+function applyFontSize(pt) {
+  pt = clamp(Math.round(pt * 2) / 2, 1, 1638); E.lastSize = pt;
+  exec('styleWithCSS', true);
+  exec('fontSize', '7'); fixSizes();
+  $('#sizeInput').value = fmtPt(pt);
+}
+function stepSize(dir) {
+  const el = selStartEl(); const cur = el ? parseFloat(getComputedStyle(el).fontSize) * 0.75 : 12;
+  let next;
+  if (dir > 0) next = FONT_SIZES.find(s => s > cur + 0.01) || cur + 10;
+  else next = [...FONT_SIZES].reverse().find(s => s < cur - 0.01) || Math.max(1, cur - 1);
+  applyFontSize(next);
+}
+function changeCase(mode) {
+  const r = getRange(); if (!r || r.collapsed) { toast('Select some text first'); return; }
+  const b0 = boundary(); const segs = textSegs(r);
+  const full = segs.map(s => s.n.data.slice(s.s, s.e)).join('');
+  let out = full;
+  if (mode === 'upper') out = full.toUpperCase();
+  else if (mode === 'lower') out = full.toLowerCase();
+  else if (mode === 'title') out = full.toLowerCase().replace(/(^|[\s\-"“(])(\p{L})/gu, (m, a, c) => a + c.toUpperCase());
+  else if (mode === 'sentence') out = full.toLowerCase().replace(/(^\s*|[.!?]\s+)(\p{L})/gu, (m, a, c) => a + c.toUpperCase());
+  else if (mode === 'toggle') out = [...full].map(ch => ch === ch.toUpperCase() ? ch.toLowerCase() : ch.toUpperCase()).join('');
+  if (out.length !== full.length) out = full;
+  let k = 0;
+  for (const s of segs) { const len = s.e - s.s; s.n.replaceData(s.s, len, out.slice(k, k + len)); k += len; }
+  setBoundary(b0);
+}
+function lineSpacing(v) { for (const b of selBlocks()) { b.style.lineHeight = v; } }
+function currentLineSpacing() { const el = selStartEl(); const b = el && closestIn(el, BLOCK_SEL); return b && b.style.lineHeight ? b.style.lineHeight : '1.15'; }
+function applyPara(kind, val) {
+  const v = parseFloat(val); if (isNaN(v)) return;
+  for (const b of selBlocks()) {
+    if (kind === 'indL') b.style.marginLeft = v ? (v * 96).toFixed(1) + 'px' : '';
+    if (kind === 'indR') b.style.marginRight = v ? (v * 96).toFixed(1) + 'px' : '';
+    if (kind === 'spB') b.style.marginTop = v + 'pt';
+    if (kind === 'spA') b.style.marginBottom = v + 'pt';
+    if (!b.getAttribute('style')) b.removeAttribute('style');
+  }
+}
+/* ---------- lists ---------- */
+function listKind(list) {
+  const v = (list.style.listStyleType || '').trim();
+  const k = Object.keys(LIST_CSS).find(x => LIST_CSS[x] === v || LIST_CSS[x].replace(/\s+/g, ' ') === v.replace(/\s+/g, ' '));
+  if (k) return k;
+  const depth = (() => { let d = 0, n = list.parentElement; while (n && n !== docEl) { if (n.tagName === list.tagName) d++; n = n.parentElement; } return d; })();
+  return list.tagName === 'OL' ? ['decimal', 'lower-alpha', 'lower-roman'][depth % 3] : ['disc', 'circle', 'square'][depth % 3];
+}
+const listStart = list => Math.max(1, parseInt(list.getAttribute('start'), 10) || 1);
+const listItems = list => [...list.children].filter(c => c.tagName === 'LI');
+function setKind(list, kind) { list.style.listStyleType = LIST_CSS[kind]; }
+function retag(el, tag) { if (el.tagName === tag.toUpperCase()) return el; const n = document.createElement(tag); for (const a of el.attributes) n.setAttribute(a.name, a.value); n.append(...el.childNodes); el.replaceWith(n); return n; }
+function applyListStyle(kind) {
+  const ordered = ORDERED_LS.has(kind);
+  const el = selStartEl(); let list = el && closestIn(el, 'ul,ol');
+  if (list) {
+    const b = boundary();
+    list = retag(list, ordered ? 'ol' : 'ul');
+    if (!ordered) list.removeAttribute('start');
+    setBoundary(b);
+  } else {
+    exec(ordered ? 'insertOrderedList' : 'insertUnorderedList');
+    list = closestIn(selStartEl(), 'ul,ol');
+  }
+  if (list) setKind(list, kind);
+}
+function removeList() {
+  const el = selStartEl(), list = el && closestIn(el, 'ul,ol'); if (!list) return;
+  exec(list.tagName === 'OL' ? 'insertOrderedList' : 'insertUnorderedList');
+}
+function setNumberingValue() {
+  const el = selStartEl(), list = el && closestIn(el, 'ol');
+  if (!list) { toast('Put the cursor in a numbered list first'); return; }
+  const saved = getRange() && getRange().cloneRange();
+  openModal(`<h3>Set numbering value</h3><p class="sub">The first item in this list gets this number.</p><div class="field"><label for="nvIn">Start at</label><input id="nvIn" type="number" min="1" max="9999" value="${listStart(list)}"></div><div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">Apply</button></div>`, {
+    ok: box => { const n = clamp(parseInt(box.querySelector('#nvIn').value, 10) || 1, 1, 9999); setTimeout(docCmd(() => { if (n > 1) list.setAttribute('start', n); else list.removeAttribute('start'); }), 0); },
+    onClose: () => { docEl.focus({ preventScroll: true }); if (saved && docEl.contains(saved.startContainer)) setRange(saved); },
+  });
+}
+function continueNumbering() {
+  const el = selStartEl(), list = el && closestIn(el, 'ol'); if (!list) return;
+  let prev = list.previousElementSibling; while (prev && prev.tagName !== 'OL') prev = prev.previousElementSibling;
+  if (!prev) { toast('There is no numbered list above this one to continue'); return; }
+  const n = listStart(prev) + listItems(prev).length;
+  if (n > 1) list.setAttribute('start', n); else list.removeAttribute('start');
+}
+/* what you typed before the space, as a list (the same rules as Oholio Design) */
+function autoListFor(typed) {
+  if (/^[-*•+]$/.test(typed)) return { kind: 'disc' };
+  if (typed === '–' || typed === '—' || typed === '--') return { kind: 'dash' };
+  if (typed === '>' || typed === '->' || typed === '→') return { kind: 'arrow' };
+  if (typed === '[]' || typed === '[ ]' || typed === '✓' || typed === '✔') return { kind: 'check' };
+  let m;
+  if ((m = typed.match(/^(\d{1,4})([.)])$/))) return { kind: m[2] === ')' ? 'decimal-paren' : 'decimal', start: +m[1] };
+  const roman = r => { const v = { i: 1, v: 5, x: 10, l: 50, c: 100 }; let n = 0; const a = r.toLowerCase(); for (let k = 0; k < a.length; k++) { const x = v[a[k]], y = v[a[k + 1]] || 0; n += x < y ? -x : x; } return n; };
+  if ((m = typed.match(/^(i|[ivx]{2,})\.$/))) return { kind: 'lower-roman', start: roman(m[1]) };
+  if ((m = typed.match(/^(I|[IVX]{2,})\.$/))) return { kind: 'upper-roman', start: roman(m[1]) };
+  if ((m = typed.match(/^([a-z])[.)]$/))) return { kind: 'lower-alpha', start: m[1].charCodeAt(0) - 96 };
+  if ((m = typed.match(/^([A-Z])[.)]$/))) return { kind: 'upper-alpha', start: m[1].charCodeAt(0) - 64 };
+  return null;
+}
+function tryAutoList() {
+  const r = getRange(); if (!r || !r.collapsed) return false;
+  const blk = closestIn(r.startContainer, 'p');
+  if (!blk || blk.parentElement !== docEl || blk.matches('.title,.subtitle')) return false;
+  const pre = document.createRange(); pre.setStart(blk, 0); pre.setEnd(r.startContainer, r.startOffset);
+  const typed = pre.toString();
+  if (!typed || typed.length > 5 || pre.cloneContents().querySelector('img,sup')) return false;
+  const auto = autoListFor(typed); if (!auto) return false;
+  hist.flush(); resetPushes();
+  pre.deleteContents();
+  const ordered = ORDERED_LS.has(auto.kind), tag = ordered ? 'OL' : 'UL', start = auto.start || 1;
+  const prev = blk.previousElementSibling;
+  let list = null;
+  if (prev && prev.tagName === tag && listKind(prev) === auto.kind && (!ordered || listStart(prev) + listItems(prev).length === start)) list = prev;
+  if (!list) { list = document.createElement(tag.toLowerCase()); setKind(list, auto.kind); if (ordered && start > 1) list.setAttribute('start', start); blk.before(list); }
+  const li = document.createElement('li');
+  if (blk.style.textAlign) li.style.textAlign = blk.style.textAlign;
+  li.append(...blk.childNodes);
+  if (!li.textContent && !li.querySelector('img,br')) li.innerHTML = '<br>';
+  list.appendChild(li); blk.remove();
+  placeCaret(li, 0);
+  afterChange({ noHist: true }); hist.commit(); updateUI();
+  return true;
+}
+function caretAtStartOf(el) {
+  const r = getRange(); if (!r || !r.collapsed) return false;
+  const pre = document.createRange(); pre.setStart(el, 0); pre.setEnd(r.startContainer, r.startOffset);
+  return !pre.toString() && !pre.cloneContents().querySelector('img,sup');
+}
+/* Backspace at the very start of a list item: a top-level item becomes plain text, a nested one moves out a level */
+function listBackspace() {
+  const li = closestIn(selStartEl(), 'li');
+  if (!li || li.closest('.endnotes') || !caretAtStartOf(li) || li.querySelector('ul,ol')) return false;
+  const list = li.parentElement;
+  if (!list || !/^(UL|OL)$/.test(list.tagName)) return false;
+  if (list.parentElement !== docEl) { docCmd(() => exec('outdent'))(); return true; }
+  docCmd(() => {
+    const items = listItems(list), i = items.indexOf(li);
+    const p = document.createElement('p'); if (li.style.textAlign) p.style.textAlign = li.style.textAlign;
+    p.append(...li.childNodes); if (!p.firstChild) p.innerHTML = '<br>';
+    const after = items.slice(i + 1);
+    if (after.length) {
+      const rest = list.cloneNode(false); rest.removeAttribute('data-push'); rest.removeAttribute('data-omt');
+      if (list.tagName === 'OL') { const n = listStart(list) + i + 1; if (n > 1) rest.setAttribute('start', n); else rest.removeAttribute('start'); }
+      after.forEach(x => rest.appendChild(x)); list.after(rest);
+    }
+    list.after(p); li.remove();
+    if (!listItems(list).length) list.remove();
+    placeCaret(p, 0);
+  })();
+  return true;
+}
+function listGalleryHTML(which) {
+  const el = selStartEl(), list = el && closestIn(el, 'ul,ol'), cur = list ? listKind(list) : '';
+  const tiles = LIST_GALLERY[which].map(([k, m, label]) => {
+    const marks = Array.isArray(m) ? m : [m, m, m];
+    return `<button class="lg ${cur === k ? 'on' : ''}" data-ls="${k}" title="${esc(label)}" aria-label="${esc(label)}"><span>${marks.map(x => `<i><b>${esc(x)}</b><s></s></i>`).join('')}</span></button>`;
+  }).join('');
+  const inOl = list && list.tagName === 'OL';
+  return `<div class="mlabel">${which === 'numbers' ? 'Numbering' : 'Bullets'}</div><div class="lgal">${tiles}</div><div class="msep"></div>
+    ${which === 'numbers' ? `<button class="mi" data-lsact="start">${ic('hash')}<span>Set numbering value…</span></button><button class="mi" data-lsact="continue" ${inOl ? '' : 'disabled'}>${ic('list-ordered')}<span>Continue from the list above</span></button>` : ''}
+    ${list ? `<button class="mi" data-lsact="none">${ic('x')}<span>Remove ${list.tagName === 'OL' ? 'numbering' : 'bullets'}</span></button>` : ''}
+    <div class="mtip">Tip: type ${which === 'numbers' ? '<b>1.</b>, <b>a.</b> or <b>i.</b>' : '<b>-</b> or <b>*</b>'} and a space at the start of a line. Tab moves an item in a level, Shift+Tab moves it out.</div>`;
+}
+function listMenu(anchor, which) {
+  openMenu(anchor, listGalleryHTML(which), {
+    onClick: e => {
+      const t = e.target.closest('[data-ls],[data-lsact]'); if (!t || t.disabled) return;
+      closeMenu();
+      if (t.dataset.ls) { docCmd(() => applyListStyle(t.dataset.ls))(); return; }
+      const a = t.dataset.lsact;
+      if (a === 'start') setNumberingValue();
+      else if (a === 'continue') docCmd(continueNumbering)();
+      else if (a === 'none') docCmd(removeList)();
+    },
+  });
+}
+
+/* ---------- inserting things ---------- */
+const newP = () => Object.assign(document.createElement('p'), { innerHTML: '<br>' });
+const isEmptyBlock = b => b && !b.textContent.trim() && !b.querySelector('img,table,hr,sup');
+function insertBlock(el) {
+  const r = getRange();
+  let top = r ? topBlock(r.startContainer) : null;
+  if (r && r.startContainer === docEl) top = docEl.children[r.startOffset] || docEl.lastElementChild;
+  if (!top) { docEl.append(el); }
+  else if (isEmptyBlock(top) && top.tagName === 'P') { top.before(el); }
+  else top.after(el);
+  let next = el.nextElementSibling;
+  if (!next || !/^(P|H\d)$/.test(next.tagName)) { next = newP(); el.after(next); }
+  return next;
+}
+function insertPageBreak() {
+  const r = getRange(); if (!r) return;
+  if (!r.collapsed) r.deleteContents();
+  const top = topBlock(r.startContainer);
+  const pb = Object.assign(document.createElement('div'), { className: 'pgbreak', contentEditable: 'false' });
+  if (!top) { docEl.append(pb); const p = newP(); docEl.append(p); placeCaret(p, 0); return; }
+  if (/^(P|H[1-6]|BLOCKQUOTE)$/.test(top.tagName)) {
+    const head = document.createRange(); head.setStart(top, 0); head.setEnd(r.startContainer, r.startOffset);
+    if (!head.toString() && !head.cloneContents().querySelector('img')) { top.before(pb); placeCaret(top, 0); return; }
+    const tail = document.createRange(); tail.setStart(r.startContainer, r.startOffset); tail.setEnd(top, top.childNodes.length);
+    const frag = tail.extractContents();
+    const after = top.cloneNode(false); after.removeAttribute('data-hid'); after.removeAttribute('data-push'); after.removeAttribute('data-omt');
+    after.append(frag);
+    if (!after.textContent && !after.querySelector('img')) after.innerHTML = '<br>';
+    if (!top.textContent && !top.querySelector('img')) top.innerHTML = '<br>';
+    top.after(pb); pb.after(after); placeCaret(after, 0);
+  } else { top.after(pb); const p = newP(); pb.after(p); placeCaret(p, 0); }
+  requestAnimationFrame(() => { const sel = getRange(); const el = sel && elOf(sel.startContainer); if (el) el.scrollIntoView({ block: 'nearest' }); });
+}
+function insertTable(rows, cols) {
+  const t = document.createElement('table'); t.className = 'tbl';
+  const tb = t.createTBody();
+  for (let i = 0; i < rows; i++) { const tr = tb.insertRow(); for (let j = 0; j < cols; j++) tr.insertCell().innerHTML = '<br>'; }
+  insertBlock(t); placeCaret(t.rows[0].cells[0], 0);
+}
+function insertHR() { const hr = document.createElement('hr'); const next = insertBlock(hr); placeCaret(next, 0); }
+function tableOp(op) {
+  const cell = closestIn(selStartEl(), 'td,th'); if (!cell) return;
+  const tr = cell.parentElement, table = cell.closest('table'), idx = cell.cellIndex;
+  const blankRow = like => { const r = document.createElement('tr'); for (const c of like.cells) { const n = document.createElement(c.tagName === 'TH' && op !== 'row-below' ? 'td' : 'td'); n.innerHTML = '<br>'; if (c.colSpan > 1) n.colSpan = c.colSpan; r.appendChild(n); } return r; };
+  if (op === 'row-above') { const r = blankRow(tr); tr.before(r); placeCaret(r.cells[Math.min(idx, r.cells.length - 1)], 0); }
+  else if (op === 'row-below') { const r = blankRow(tr); tr.after(r); placeCaret(r.cells[Math.min(idx, r.cells.length - 1)], 0); }
+  else if (op === 'col-left' || op === 'col-right') {
+    for (const row of table.rows) { const ref = row.cells[Math.min(idx, row.cells.length - 1)]; const n = document.createElement(ref && ref.tagName === 'TH' ? 'th' : 'td'); n.innerHTML = '<br>'; if (op === 'col-left') ref.before(n); else ref.after(n); }
+    placeCaret(tr.cells[op === 'col-left' ? idx : idx + 1], 0);
+  }
+  else if (op === 'del-row') { const next = tr.nextElementSibling || tr.previousElementSibling; tr.remove(); if (!table.rows.length) { removeTable(table); return; } placeCaret(next.cells[Math.min(idx, next.cells.length - 1)], 0); }
+  else if (op === 'del-col') { for (const row of [...table.rows]) { const c = row.cells[idx]; if (c) c.remove(); if (!row.cells.length) row.remove(); } if (!table.rows.length || !table.rows[0].cells.length) { removeTable(table); return; } const r0 = tr.isConnected ? tr : table.rows[0]; placeCaret(r0.cells[Math.max(0, idx - 1)] || r0.cells[0], 0); }
+  else if (op === 'del-table') removeTable(table);
+  else if (op === 'header-row') {
+    const first = table.rows[0]; const toTh = [...first.cells].some(c => c.tagName === 'TD');
+    for (const c of [...first.cells]) { const n = document.createElement(toTh ? 'th' : 'td'); n.append(...c.childNodes); if (c.colSpan > 1) n.colSpan = c.colSpan; c.replaceWith(n); }
+    placeCaret(first.cells[0], 0);
+  }
+}
+function removeTable(t) { const next = t.nextElementSibling || newP(); if (!next.isConnected) t.after(next); t.remove(); placeCaret(next, 0); $('#tableTab').hidden = true; setTab('home'); }
+function moveCell(shift) {
+  const cell = closestIn(selStartEl(), 'td,th'); if (!cell) return false;
+  const table = cell.closest('table'); let cells = [...table.querySelectorAll('td,th')];
+  let i = cells.indexOf(cell) + (shift ? -1 : 1);
+  if (i >= cells.length) { docCmd(() => tableOp('row-below'))(); cells = [...table.querySelectorAll('td,th')]; i = cells.indexOf(cell) + 1; }
+  if (i < 0) return true;
+  const target = cells[i]; const r = document.createRange(); r.selectNodeContents(target); setRange(r);
+  return true;
+}
+
+/* links */
+function normalizeUrl(u) {
+  u = u.trim(); if (!u) return '';
+  if (/^(javascript|data|vbscript):/i.test(u)) return '';
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(u)) return 'mailto:' + u;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(u) && !u.startsWith('#')) return 'https://' + u;
+  return u;
+}
+function linkDialog() {
+  if (!E.id) return;
+  restoreSel();
+  const r = getRange(); const saved = r && r.cloneRange();
+  const a = r && closestIn(r.startContainer, 'a');
+  const text = a ? a.textContent : String(getSelection());
+  openModal(`<h3>${a ? 'Edit link' : 'Insert link'}</h3><p class="sub">Readers can ${isMac ? '⌘' : 'Ctrl'}-click the link to open it.</p>
+    <div class="field"><label for="lkText">Text to show</label><input id="lkText" value="${esc(text)}"></div>
+    <div class="field"><label for="lkUrl">Web address or email</label><input id="lkUrl" placeholder="https://" value="${esc(a ? a.getAttribute('href') : '')}"></div>
+    <div class="modal-actions">${a ? '<button class="btn" data-m="remove">Remove link</button><span class="flex1"></span>' : ''}<button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">${a ? 'Update' : 'Insert'}</button></div>`, {
+    ok: box => {
+      const url = normalizeUrl(box.querySelector('#lkUrl').value); const t = box.querySelector('#lkText').value;
+      if (!url) { box.querySelector('#lkUrl').focus(); return false; }
+      setTimeout(docCmd(() => {
+        if (a) { a.setAttribute('href', url); if (t && t !== a.textContent) a.textContent = t; return; }
+        if (saved) setRange(saved);
+        if (saved && !saved.collapsed && (!t || t === String(saved))) exec('createLink', url);
+        else exec('insertHTML', `<a href="${esc(url)}">${esc(t || url)}</a>&#8203;`);
+      }), 0);
+    },
+    remove: () => { setTimeout(docCmd(() => { if (saved) setRange(saved); const rr = document.createRange(); rr.selectNodeContents(a); setRange(rr); exec('unlink'); }), 0); },
+    onClose: () => { docEl.focus({ preventScroll: true }); if (saved && docEl.contains(saved.startContainer)) setRange(saved); },
+  });
+}
+
+/* header & footer */
+function hfDialog() {
+  if (!E.id) return;
+  const s = E.body.settings;
+  openModal(`<h3>Header &amp; footer</h3><p class="sub">Shown on every page.</p>
+    <div class="field"><label for="hfH">Header</label><input id="hfH" value="${esc(s.header)}" placeholder="For example: Batavia Youth"></div>
+    <div class="field"><label for="hfF">Footer</label><input id="hfF" value="${esc(s.footer)}" placeholder="For example: Silent Rebellion"></div>
+    <div class="fields-2">
+      <div class="field"><label for="hfN">Page numbers</label><select id="hfN">${[['none', 'None'], ['left', 'Bottom left'], ['center', 'Bottom center'], ['right', 'Bottom right'], ['top-right', 'Top right']].map(([v, l]) => `<option value="${v}" ${s.pageNum === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field"><label for="hfFmt">Number style</label><select id="hfFmt">${[['page', 'Page 1'], ['num', '1'], ['of', 'Page 1 of 3']].map(([v, l]) => `<option value="${v}" ${s.pageNumFmt === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    </div>
+    <label class="check"><input type="checkbox" id="hfFirst" ${s.diffFirst ? 'checked' : ''}> Leave them off the first page</label>
+    <div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">Apply</button></div>`, {
+    ok: box => {
+      s.header = box.querySelector('#hfH').value.trim(); s.footer = box.querySelector('#hfF').value.trim();
+      s.pageNum = box.querySelector('#hfN').value; s.pageNumFmt = box.querySelector('#hfFmt').value; s.diffFirst = box.querySelector('#hfFirst').checked;
+      paginate(); scheduleSave();
+    },
+    onClose: () => restoreSel(),
+  });
+}
+function customFontSize() {
+  const saved = getRange() && getRange().cloneRange();
+  openModal(`<h3>Custom font size</h3><p class="sub">Any size from 1 to 1638 points, halves too (like 13.5).</p><div class="field"><label for="fsIn">Size in points</label><input id="fsIn" type="number" min="1" max="1638" step="0.5" value="${esc($('#sizeInput').value)}"></div><div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">Apply</button></div>`, {
+    ok: box => { const v = parseFloat(box.querySelector('#fsIn').value); if (!(v > 0)) return false; setTimeout(() => { docEl.focus({ preventScroll: true }); if (saved) setRange(saved); docCmd(() => applyFontSize(v))(); }, 0); },
+    onClose: () => { docEl.focus({ preventScroll: true }); if (saved && docEl.contains(saved.startContainer)) setRange(saved); },
+  });
+}
+function customPageSize() {
+  const s = E.body.settings, [W, Hh] = pageDims({ ...s, orient: 'portrait' }); const f = v => +(v / 96).toFixed(2);
+  openModal(`<h3>Custom page size</h3><p class="sub">In inches, from 1 to 22. Orientation still flips it.</p><div class="fields-2">
+    <div class="field"><label for="psW">Width</label><input id="psW" type="number" step="0.1" min="1" max="22" value="${f(W)}"></div>
+    <div class="field"><label for="psH">Height</label><input id="psH" type="number" step="0.1" min="1" max="22" value="${f(Hh)}"></div></div>
+    <div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">Apply</button></div>`, {
+    ok: box => { const g = id => clamp(parseFloat(box.querySelector(id).value) || 0, 1, 22) * 96; setPage({ size: 'custom', custom: { w: Math.round(g('#psW')), h: Math.round(g('#psH')) } }); },
+    onClose: () => restoreSel(),
+  });
+}
+function customMargins() {
+  const m = marginsOf(E.body.settings); const f = v => +(v / 96).toFixed(2);
+  openModal(`<h3>Custom margins</h3><p class="sub">In inches.</p><div class="fields-2">
+    <div class="field"><label for="mT">Top</label><input id="mT" type="number" step="0.1" min="0" max="4" value="${f(m.t)}"></div>
+    <div class="field"><label for="mB">Bottom</label><input id="mB" type="number" step="0.1" min="0" max="4" value="${f(m.b)}"></div>
+    <div class="field"><label for="mL">Left</label><input id="mL" type="number" step="0.1" min="0" max="4" value="${f(m.l)}"></div>
+    <div class="field"><label for="mR">Right</label><input id="mR" type="number" step="0.1" min="0" max="4" value="${f(m.r)}"></div></div>
+    <div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">Apply</button></div>`, {
+    ok: box => { const g = id => clamp(parseFloat(box.querySelector(id).value) || 0, 0, 4) * 96; setPage({ margins: { t: g('#mT'), b: g('#mB'), l: g('#mL'), r: g('#mR') } }); },
+    onClose: () => restoreSel(),
+  });
+}
+function setPage(patch) { Object.assign(E.body.settings, patch); if (E.zoomMode === 'width') E.zoom = fitWidth(); autoZoomIfNeeded(); paginate(); scheduleSave(); }
+function autoZoomIfNeeded() { if (fitWidth() < E.zoom) setZoom(fitWidth(), 'width'); }
+
+/* table of contents & footnotes */
+function buildTOC(toc) {
+  const seen = new Set();
+  const hs = [...docEl.querySelectorAll('h1,h2,h3')].filter(h => !h.closest('.toc'));
+  hs.forEach(h => { if (!h.dataset.hid || seen.has(h.dataset.hid) || !/^[a-z0-9]+$/i.test(h.dataset.hid)) h.dataset.hid = uid(); seen.add(h.dataset.hid); });
+  toc.innerHTML = '<div class="toc-title">Contents</div>' + (hs.length
+    ? hs.map(h => `<a class="toc-row l${h.tagName[1]}" data-hid="${h.dataset.hid}"><span class="toc-t">${esc(h.textContent.trim() || 'Untitled heading')}</span><span class="dots"></span><span class="toc-n"></span></a>`).join('')
+    : '<div class="toc-empty">Give some lines the Heading 1, 2 or 3 style, then choose Update Table.</div>');
+}
+function insertTOC() { const toc = Object.assign(document.createElement('div'), { className: 'toc', contentEditable: 'false' }); const next = insertBlock(toc); buildTOC(toc); placeCaret(next, 0); }
+function updateTOC() { const tocs = docEl.querySelectorAll('.toc'); if (!tocs.length) { toast('There is no table of contents yet. Choose Table of Contents to add one.'); return; } tocs.forEach(buildTOC); toast('Table of contents updated'); }
+function goToHeading(hid) {
+  const h = docEl.querySelector(`:is(h1,h2,h3,h4,h5,h6)[data-hid="${CSS.escape(hid)}"]`); if (!h) return;
+  h.scrollIntoView({ block: 'center', behavior: 'smooth' }); placeCaret(h, 0);
+}
+function insertFootnote() {
+  const r = getRange(); if (!r) return;
+  if (closestIn(r.startContainer, '.endnotes')) { toast('Put the cursor in the main text first'); return; }
+  r.collapse(false);
+  const id = uid();
+  const sup = Object.assign(document.createElement('sup'), { className: 'fn', contentEditable: 'false', textContent: '•' }); sup.dataset.fn = id;
+  r.insertNode(sup);
+  let notes = docEl.querySelector('.endnotes');
+  if (!notes) { notes = Object.assign(document.createElement('div'), { className: 'endnotes', innerHTML: '<ol></ol>' }); docEl.appendChild(notes); }
+  const li = Object.assign(document.createElement('li'), { innerHTML: '<br>' }); li.dataset.fn = id;
+  notes.querySelector('ol').appendChild(li);
+  renumberNotes(); placeCaret(li, 0);
+  requestAnimationFrame(() => li.scrollIntoView({ block: 'center' }));
+}
+function renumberNotes() {
+  const refs = [...docEl.querySelectorAll('sup.fn')]; const notes = docEl.querySelector('.endnotes');
+  if (!refs.length && !notes) return;
+  refs.forEach((s, i) => { const t = String(i + 1); if (s.textContent !== t) s.textContent = t; });
+  if (!notes) return;
+  let ol = notes.querySelector('ol'); if (!ol) { ol = document.createElement('ol'); notes.appendChild(ol); }
+  const ids = refs.map(s => s.dataset.fn);
+  for (const li of [...ol.children]) if (!ids.includes(li.dataset.fn)) li.remove();
+  for (const id of ids) if (![...ol.children].some(l => l.dataset.fn === id)) { const li = Object.assign(document.createElement('li'), { innerHTML: '<br>' }); li.dataset.fn = id; ol.appendChild(li); }
+  const lis = [...ol.children]; const want = ids.map(id => lis.find(l => l.dataset.fn === id)).filter(Boolean);
+  if (want.some((l, i) => lis[i] !== l)) { const b = boundary(); want.forEach(l => ol.appendChild(l)); setBoundary(b); }
+  if (!ol.children.length) notes.remove();
+}
+
+/* pictures */
+function downscale(file) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onerror = rej;
+    fr.onload = () => {
+      if (file.type === 'image/svg+xml' || file.type === 'image/gif') { res(fr.result); return; }
+      const img = new Image();
+      img.onerror = rej;
+      img.onload = () => {
+        const max = 1600;
+        if (img.width <= max && file.size < 700000) { res(fr.result); return; }
+        const s = Math.min(1, max / img.width), c = document.createElement('canvas');
+        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        res(c.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.86));
+      };
+      img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+async function insertImageFile(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  let url; try { url = await downscale(file); } catch (e) { toast('That picture could not be opened'); return; }
+  docCmd(() => { exec('insertImage', url); })();
+}
+function selectImg(img) {
+  hideImgPop(); E.img = img; img.classList.add('sel');
+  const r = document.createRange(); r.selectNode(img); setRange(r);
+  $('#imgPop').hidden = false; positionImgPop();
+}
+function positionImgPop() {
+  if (!E.img || !E.img.isConnected) { hideImgPop(); return; }
+  const r = E.img.getBoundingClientRect(), p = $('#imgPop'), pr = p.getBoundingClientRect();
+  let top = r.top - pr.height - 8; if (top < 60) top = r.bottom + 8;
+  p.style.left = clamp(r.left + r.width / 2 - pr.width / 2, 8, innerWidth - pr.width - 8) + 'px'; p.style.top = clamp(top, 8, innerHeight - pr.height - 8) + 'px';
+}
+function hideImgPop() { if (E.img) E.img.classList.remove('sel'); E.img = null; $('#imgPop').hidden = true; }
+$('#imgPop').addEventListener('mousedown', e => e.preventDefault());
+$('#imgPop').addEventListener('click', e => {
+  const b = e.target.closest('[data-img]'); if (!b || !E.img) return;
+  const img = E.img, v = b.dataset.img;
+  hist.flush(); resetPushes();
+  if (v === 'delete') { hideImgPop(); img.remove(); afterChange({ noHist: true }); hist.commit(); return; }
+  if (/^\d+$/.test(v)) img.style.width = v + '%';
+  else { img.style.float = ''; img.style.display = ''; img.style.margin = ''; if (v === 'center') { img.style.display = 'block'; img.style.margin = '6pt auto'; } if (v === 'wrapl') { img.style.float = 'left'; img.style.margin = '2pt 12pt 6pt 0'; } if (v === 'wrapr') { img.style.float = 'right'; img.style.margin = '2pt 0 6pt 12pt'; } }
+  afterChange({ noHist: true }); hist.commit(); requestAnimationFrame(positionImgPop);
+});
+canvasEl.addEventListener('scroll', () => { if (E.img) positionImgPop(); closeMenu(); }, { passive: true });
+
+/* clipboard */
+const STYLE_KEEP = ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'color', 'background-color', 'text-align', 'font-size', 'font-family', 'margin-left', 'margin-right', 'margin-top', 'margin-bottom', 'line-height', 'width', 'float', 'display', 'margin', 'list-style-type', 'vertical-align'];
+const TAG_RULES = { P: 1, BR: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, S: 1, STRIKE: 1, DEL: 's', INS: 'u', SUB: 1, SUP: 1, A: 1, H1: 1, H2: 1, H3: 1, H4: 'h3', H5: 'h3', H6: 'h3', UL: 1, OL: 1, LI: 1, TABLE: 1, THEAD: 1, TBODY: 1, TFOOT: 1, TR: 1, TD: 1, TH: 1, BLOCKQUOTE: 1, HR: 1, IMG: 1, SPAN: 1, DIV: 1, FONT: 'span', CODE: 1, PRE: 'p', MARK: 'span', SMALL: 'span', BIG: 'span', CENTER: 'p', FIGURE: 'div', FIGCAPTION: 'p', CAPTION: 'p', COLGROUP: 0, COL: 0 };
+const KEEP_CLASS = { P: ['title', 'subtitle', 'quote', 'nospace'], DIV: ['pgbreak', 'toc', 'endnotes', 'toc-title', 'toc-empty'], SPAN: ['cmt', 'resolved', 'toc-t', 'dots', 'toc-n'], SUP: ['fn'], A: ['toc-row', 'l1', 'l2', 'l3'], TABLE: ['tbl'] };
+const DROP_TAGS = /^(SCRIPT|STYLE|META|LINK|TITLE|HEAD|IFRAME|OBJECT|EMBED|SVG|MATH|NOSCRIPT|TEMPLATE|XML|BUTTON|INPUT|SELECT|TEXTAREA|FORM|CANVAS|VIDEO|AUDIO)$/;
+function sanitize(html, ours = false) {
+  const t = document.createElement('template'); t.innerHTML = html;
+  const walk = node => {
+    for (const c of [...node.childNodes]) {
+      if (c.nodeType === 8) { c.remove(); continue; }
+      if (c.nodeType === 3) {
+        if (/[\r\n]/.test(c.data)) c.data = c.data.replace(/\s*[\r\n]+\s*/g, ' ');
+        const p = c.parentNode;
+        if (!c.data.trim() && (p === t.content || /^(TABLE|TBODY|THEAD|TFOOT|TR|UL|OL)$/.test(p.nodeName))) c.remove();
+        continue;
+      }
+      if (c.nodeType !== 1) { c.remove(); continue; }
+      const tag = c.tagName, rule = TAG_RULES[tag];
+      if (DROP_TAGS.test(tag) || tag.includes(':') || rule === 0) { c.remove(); continue; }
+      if (!rule) { walk(c); c.replaceWith(...c.childNodes); continue; }
+      let el = c;
+      if (typeof rule === 'string') { el = document.createElement(rule); el.append(...c.childNodes); c.replaceWith(el); }
+      const keep = {};
+      if (el.tagName === 'A') { const h = (c.getAttribute('href') || '').trim(); if (/^(https?:|mailto:|tel:|#)/i.test(h)) keep.href = h; }
+      if (el.tagName === 'IMG') { const s = c.getAttribute('src') || ''; if (/^(data:image\/|https?:|blob:)/i.test(s)) keep.src = s; else { el.remove(); continue; } }
+      if (/^(TD|TH)$/.test(el.tagName)) for (const a of ['colspan', 'rowspan']) if (/^\d+$/.test(c.getAttribute(a) || '')) keep[a] = c.getAttribute(a);
+      const cls = (c.getAttribute('class') || '').split(/\s+/).filter(x => (KEEP_CLASS[el.tagName] || []).includes(x));
+      if (cls.length && (ours || el.tagName === 'P' || el.tagName === 'TABLE')) keep.class = cls.join(' ');
+      if (ours) {
+        for (const a of ['data-hid', 'data-fn', 'data-cid']) { const v = c.getAttribute(a); if (v && /^[a-z0-9]+$/i.test(v)) keep[a] = v; }
+        if ((el.matches('div.pgbreak,div.toc,sup.fn') || c.matches?.('div.pgbreak,div.toc,sup.fn'))) keep.contenteditable = 'false';
+      }
+      let css = '';
+      const st = c.getAttribute('style');
+      if (st) {
+        const d = document.createElement('div'); d.style.cssText = st;
+        for (const p of STYLE_KEEP) {
+          const v = d.style.getPropertyValue(p); if (!v || /expression|url\(/i.test(v)) continue;
+          if (!ours && p === 'color' && /^(rgb\(0, 0, 0\)|rgb\(255, 255, 255\)|black|white|windowtext)$/i.test(v)) continue;
+          if (!ours && p === 'background-color' && /^(transparent|rgba\(0, 0, 0, 0\)|rgb\(255, 255, 255\)|white)$/i.test(v)) continue;
+          if (!ours && /^(margin|margin-top|margin-bottom|display|width|line-height)$/.test(p) && el.tagName !== 'IMG') continue;
+          css += `${p}:${v};`;
+        }
+      }
+      if (c.tagName === 'CENTER') css += 'text-align:center;';
+      for (const a of [...el.attributes]) el.removeAttribute(a.name);
+      for (const k in keep) el.setAttribute(k, keep[k]);
+      if (css) el.setAttribute('style', css);
+      walk(el);
+      if (el.tagName === 'SPAN' && !el.attributes.length) el.replaceWith(...el.childNodes);
+    }
+  };
+  walk(t.content);
+  return t.innerHTML;
+}
+const textToHtml = txt => txt.replace(/\r\n?/g, '\n').split('\n').map(l => `<p>${l ? esc(l) : '<br>'}</p>`).join('');
+function mdToHtml(md) {
+  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<i>$2</i>').replace(/\[(.+?)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>');
+  const out = []; let list = null;
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (const raw of md.replace(/\r\n?/g, '\n').split('\n')) {
+    const l = raw.trimEnd(); let m;
+    if ((m = l.match(/^(#{1,3})\s+(.*)/))) { closeList(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); }
+    else if ((m = l.match(/^\s*[-*+]\s+(.*)/))) { if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; } out.push(`<li>${inline(m[1])}</li>`); }
+    else if ((m = l.match(/^\s*\d+[.)]\s+(.*)/))) { if (list !== 'ol') { closeList(); out.push('<ol>'); list = 'ol'; } out.push(`<li>${inline(m[1])}</li>`); }
+    else if ((m = l.match(/^>\s?(.*)/))) { closeList(); out.push(`<p class="quote">${inline(m[1])}</p>`); }
+    else if (/^(-{3,}|\*{3,})$/.test(l)) { closeList(); out.push('<hr>'); }
+    else if (!l.trim()) closeList();
+    else { closeList(); out.push(`<p>${inline(l)}</p>`); }
+  }
+  closeList();
+  return out.join('') || '<p><br></p>';
+}
+async function pasteFromClipboard() {
+  restoreSel();
+  try {
+    if (navigator.clipboard && navigator.clipboard.read) {
+      const items = await navigator.clipboard.read();
+      for (const it of items) {
+        const img = it.types.find(t => t.startsWith('image/'));
+        if (img) { const blob = await it.getType(img); insertImageFile(new File([blob], 'pasted', { type: img })); return; }
+        if (it.types.includes('text/html')) { const h = await (await it.getType('text/html')).text(); restoreSel(); docCmd(() => exec('insertHTML', sanitize(h)))(); return; }
+        if (it.types.includes('text/plain')) { const t = await (await it.getType('text/plain')).text(); restoreSel(); docCmd(() => insertPlain(t))(); return; }
+      }
+    }
+    throw new Error('no clipboard');
+  } catch (e) { toast(`Press ${MOD}V to paste`); }
+}
+function insertPlain(t) { if (/\n/.test(t)) exec('insertHTML', textToHtml(t)); else exec('insertText', t); }
+
+/* ---------- format painter ---------- */
+function painterPick() {
+  if (E.painter) { E.painter = null; editorEl.classList.remove('painting'); setOn('painter', false); return; }
+  restoreSel(); const el = selStartEl(); if (!el) return;
+  const cs = getComputedStyle(el);
+  let bg = ''; for (let n = el; n && n !== docEl; n = n.parentElement) { const b = getComputedStyle(n).backgroundColor; if (b && b !== 'rgba(0, 0, 0, 0)' && b !== 'transparent') { bg = b; break; } }
+  E.painter = { bold: qState('bold'), italic: qState('italic'), underline: qState('underline'), strike: qState('strikeThrough'), font: cleanFont(cs.fontFamily), size: parseFloat(cs.fontSize) * 0.75, color: cs.color, bg };
+  editorEl.classList.add('painting'); setOn('painter', true);
+  toast('Now select the text you want to format');
+}
+function painterApply() {
+  const p = E.painter; E.painter = null; editorEl.classList.remove('painting'); setOn('painter', false);
+  docCmd(() => {
+    exec('styleWithCSS', true); exec('removeFormat');
+    if (p.bold) exec('bold'); if (p.italic) exec('italic'); if (p.underline) exec('underline'); if (p.strike) exec('strikeThrough');
+    exec('fontName', p.font); applyFontSize(p.size); exec('foreColor', p.color); if (p.bg) exec('hiliteColor', p.bg);
+  })();
+}
+
+/* ---------- comments ---------- */
+function addComment() {
+  if (!E.id) return;
+  restoreSel(); let r = getRange(); if (!r) return;
+  if (r.collapsed) { const s = getSelection(); try { s.modify('move', 'backward', 'word'); s.modify('extend', 'forward', 'word'); } catch (e) { /* ignore */ } r = getRange(); }
+  if (!r || r.collapsed || !String(r).trim()) { toast('Select the text you want to comment on'); return; }
+  hist.flush(); resetPushes();
+  const id = uid();
+  const first = wrapRange(r, () => { const s = document.createElement('span'); s.className = 'cmt'; s.dataset.cid = id; return s; });
+  if (!first) { toast('Select the text you want to comment on'); return; }
+  E.body.comments.push({ id, text: '', author: 'Micah Still', ts: Date.now(), resolved: false });
+  showCmtPane(true); renderComments(id);
+  afterChange({ noHist: true }); hist.commit();
+  setTimeout(() => { const ta = $(`.cmt-card[data-cid="${id}"] .cmt-text`); if (ta) ta.focus(); }, 30);
+}
+function cmtSpans(id) { return [...docEl.querySelectorAll(`span.cmt[data-cid="${CSS.escape(id)}"]`)]; }
+let activeCmt = null;
+function renderComments(focusId) {
+  if (!E.id) return;
+  const list = $('#cmtList'); const order = [...docEl.querySelectorAll('span.cmt')].map(s => s.dataset.cid);
+  const pos = id => { const i = order.indexOf(id); return i < 0 ? 1e9 : i; };
+  const cs = [...E.body.comments].sort((a, b) => pos(a.id) - pos(b.id));
+  if (focusId) activeCmt = focusId;
+  list.innerHTML = cs.length ? cs.map(c => {
+    const quote = cmtSpans(c.id).map(s => s.textContent).join('').trim();
+    return `<div class="cmt-card ${c.id === activeCmt ? 'active' : ''} ${c.resolved ? 'resolved' : ''}" data-cid="${esc(c.id)}">
+      <div class="cmt-meta"><span class="avatar sm">MS</span>${esc(c.author)}<small>${esc(relTime(c.ts))}</small></div>
+      <div class="cmt-quote" title="Show in document">${quote ? esc(quote.slice(0, 160)) : '<i>The text for this comment was removed</i>'}</div>
+      <textarea class="cmt-text" placeholder="Type your comment" aria-label="Comment">${esc(c.text)}</textarea>
+      <div class="cmt-actions"><button class="rb lbl" data-c="resolve">${ic(c.resolved ? 'refresh-cw' : 'check')}${c.resolved ? 'Reopen' : 'Resolve'}</button><button class="rb lbl" data-c="delete">${ic('trash-2')}Delete</button></div></div>`;
+  }).join('') : '<div class="side-empty">No comments yet. Select some text and choose New Comment.</div>';
+  docEl.querySelectorAll('span.cmt').forEach(s => { const c = E.body.comments.find(x => x.id === s.dataset.cid); s.classList.toggle('resolved', !!(c && c.resolved)); s.classList.toggle('active', s.dataset.cid === activeCmt); });
+}
+let cmtRenderTimer = null;
+function scheduleCmtRender() { clearTimeout(cmtRenderTimer); cmtRenderTimer = setTimeout(() => { if (document.activeElement && document.activeElement.classList.contains('cmt-text')) return; renderComments(); }, 400); }
+function showCmtPane(on) { const p = $('#cmtPane'); p.hidden = !(on ?? p.hidden); setOn('cmt-pane', !p.hidden); if (!p.hidden) renderComments(); }
+function deleteComment(id) {
+  if (!id) { toast('Click a comment first'); return; }
+  hist.flush();
+  cmtSpans(id).forEach(s => s.replaceWith(...s.childNodes));
+  E.body.comments = E.body.comments.filter(c => c.id !== id);
+  if (activeCmt === id) activeCmt = null;
+  renderComments(); afterChange({ noHist: true }); hist.commit();
+}
+function focusComment(id, scroll = true) {
+  activeCmt = id; renderComments();
+  const s = cmtSpans(id)[0];
+  if (s && scroll) { s.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+}
+function stepComment(dir) {
+  const order = [...new Set([...docEl.querySelectorAll('span.cmt')].map(s => s.dataset.cid))];
+  if (!order.length) { toast('There are no comments in this document'); return; }
+  showCmtPane(true);
+  let i = order.indexOf(activeCmt); i = i < 0 ? (dir > 0 ? 0 : order.length - 1) : (i + dir + order.length) % order.length;
+  focusComment(order[i]);
+}
+$('#cmtList').addEventListener('input', e => {
+  const ta = e.target.closest('.cmt-text'); if (!ta) return;
+  const c = E.body.comments.find(x => x.id === ta.closest('.cmt-card').dataset.cid); if (c) { c.text = ta.value; scheduleSave(); }
+});
+$('#cmtList').addEventListener('click', e => {
+  const card = e.target.closest('.cmt-card'); if (!card) return;
+  const id = card.dataset.cid, b = e.target.closest('[data-c]');
+  if (b && b.dataset.c === 'delete') { deleteComment(id); return; }
+  if (b && b.dataset.c === 'resolve') { const c = E.body.comments.find(x => x.id === id); if (c) { c.resolved = !c.resolved; renderComments(); scheduleSave(); } return; }
+  if (e.target.closest('.cmt-quote')) { focusComment(id); return; }
+  if (activeCmt !== id) { activeCmt = id; $$('.cmt-card').forEach(x => x.classList.toggle('active', x.dataset.cid === id)); docEl.querySelectorAll('span.cmt').forEach(s => s.classList.toggle('active', s.dataset.cid === id)); }
+});
+
+/* ---------- navigation pane ---------- */
+function renderNav() {
+  if (!E.id) return;
+  const hs = [...docEl.querySelectorAll('h1,h2,h3')].filter(h => !h.closest('.toc'));
+  const seen = new Set();
+  hs.forEach(h => { if (!h.dataset.hid || seen.has(h.dataset.hid)) h.dataset.hid = uid(); seen.add(h.dataset.hid); });
+  $('#navList').innerHTML = hs.length ? hs.map(h => `<button class="nav-item l${h.tagName[1]}" data-hid="${h.dataset.hid}">${esc(h.textContent.trim() || 'Untitled heading')}</button>`).join('')
+    : '<div class="side-empty">Your headings will show up here. Give a line the Heading 1, 2 or 3 style on the Home tab.</div>';
+}
+function toggleNav() { const p = $('#navPane'); p.hidden = !p.hidden; setOn('nav', !p.hidden); if (!p.hidden) renderNav(); requestAnimationFrame(() => { if (E.zoomMode === 'width') setZoom(fitWidth(), 'width'); else autoZoomIfNeeded(); schedulePaginate(); }); }
+$('#navList').addEventListener('mousedown', e => e.preventDefault());
+$('#navList').addEventListener('click', e => { const b = e.target.closest('.nav-item'); if (b) goToHeading(b.dataset.hid); });
+
+/* ---------- find & replace ---------- */
+const F = { open: false, matches: [], cur: -1, timer: null };
+const findBar = $('#findBar'), findInput = $('#findInput'), replaceInput = $('#replaceInput');
+function openFind(replace) {
+  if (!E.id) return;
+  F.open = true; findBar.hidden = false; $('#replaceRow').hidden = !replace; setOn('find', true);
+  const sel = selInDoc() ? String(getSelection()) : '';
+  if (sel && sel.length < 80 && !/\n/.test(sel)) findInput.value = sel;
+  (replace && findInput.value ? replaceInput : findInput).focus(); findInput.select();
+  runFind();
+}
+function closeFind() {
+  if (!F.open) return;
+  F.open = false; findBar.hidden = true; setOn('find', false);
+  if (window.CSS && CSS.highlights) { CSS.highlights.delete('find'); CSS.highlights.delete('findcur'); }
+  const r = F.matches[F.cur]; F.matches = []; F.cur = -1;
+  if (r && docEl.contains(r.startContainer)) { docEl.focus({ preventScroll: true }); setRange(r); } else restoreSel();
+}
+function textMap() {
+  const map = []; let str = '', lastB = null;
+  const w = document.createTreeWalker(docEl, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) {
+    if (n.parentElement.closest('.toc')) continue;
+    const b = closestBlock(n) || n.parentElement;
+    if (lastB && b !== lastB) str += '\n';
+    lastB = b; map.push({ n, s: str.length }); str += n.data;
+  }
+  return { str, map };
+}
+function locate(map, idx, isEnd) {
+  for (let k = map.length - 1; k >= 0; k--) { const m = map[k], len = m.n.data.length; if (isEnd ? (idx > m.s && idx <= m.s + len) : (idx >= m.s && idx < m.s + len)) return [m.n, idx - m.s]; }
+  return null;
+}
+function runFind(keep) {
+  const q = findInput.value; F.matches = [];
+  if (q) {
+    const { str, map } = textMap(); const cs = $('#findCase').checked;
+    const hay = cs ? str : str.toLowerCase(), needle = cs ? q : q.toLowerCase();
+    let i = 0;
+    while ((i = hay.indexOf(needle, i)) > -1) {
+      const a = locate(map, i, false), b = locate(map, i + needle.length, true);
+      if (a && b) { const r = document.createRange(); r.setStart(a[0], a[1]); r.setEnd(b[0], b[1]); F.matches.push(r); }
+      i += needle.length;
+    }
+  }
+  if (!F.matches.length) F.cur = -1;
+  else if (keep) F.cur = clamp(F.cur, 0, F.matches.length - 1);
+  else {
+    const sr = E.savedRange; F.cur = 0;
+    if (sr) { const k = F.matches.findIndex(m => m.compareBoundaryPoints(Range.START_TO_START, sr) >= 0); F.cur = k < 0 ? 0 : k; }
+  }
+  paintFind(!keep);
+}
+function paintFind(scroll = true) {
+  $('#findCount').textContent = findInput.value ? (F.matches.length ? `${F.cur + 1} of ${F.matches.length}` : 'No results') : '';
+  if (window.CSS && CSS.highlights && window.Highlight) {
+    CSS.highlights.set('find', new Highlight(...F.matches));
+    if (F.cur >= 0) CSS.highlights.set('findcur', new Highlight(F.matches[F.cur])); else CSS.highlights.delete('findcur');
+  }
+  const r = F.matches[F.cur];
+  if (r && scroll) {
+    const rect = r.getBoundingClientRect(), cr = canvasEl.getBoundingClientRect();
+    if (rect.top < cr.top + 60 || rect.bottom > cr.bottom - 30) canvasEl.scrollBy({ top: rect.top - cr.top - cr.height / 3, behavior: 'smooth' });
+  }
+}
+function scheduleFind() { clearTimeout(F.timer); F.timer = setTimeout(() => runFind(true), 200); }
+function findStep(d) { if (!F.matches.length) return; F.cur = (F.cur + d + F.matches.length) % F.matches.length; paintFind(); }
+function replaceRange(r, text) {
+  if (r.startContainer === r.endContainer && r.startContainer.nodeType === 3) r.startContainer.replaceData(r.startOffset, r.endOffset - r.startOffset, text);
+  else { r.deleteContents(); if (text) r.insertNode(document.createTextNode(text)); }
+}
+function replaceOne() {
+  if (F.cur < 0) return;
+  hist.flush(); replaceRange(F.matches[F.cur], replaceInput.value);
+  afterChange({ noHist: true }); hist.commit(); runFind(true);
+}
+function replaceAll() {
+  if (!F.matches.length) return;
+  hist.flush(); const n = F.matches.length;
+  for (let k = n - 1; k >= 0; k--) replaceRange(F.matches[k], replaceInput.value);
+  afterChange({ noHist: true }); hist.commit(); runFind(true);
+  toast(`Replaced ${n} ${n === 1 ? 'match' : 'matches'}`);
+}
+findInput.addEventListener('input', () => runFind(false));
+findInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); } if (e.key === 'Escape') { e.preventDefault(); closeFind(); } });
+replaceInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); replaceOne(); } if (e.key === 'Escape') { e.preventDefault(); closeFind(); } });
+$('#findCase').addEventListener('change', () => runFind(false));
+$('#findPrev').addEventListener('click', () => findStep(-1));
+$('#findNext').addEventListener('click', () => findStep(1));
+$('#findClose').addEventListener('click', closeFind);
+$('#findToggle').addEventListener('click', () => { const rr = $('#replaceRow'); rr.hidden = !rr.hidden; (rr.hidden ? findInput : replaceInput).focus(); });
+$('#replaceOne').addEventListener('click', replaceOne);
+$('#replaceAll').addEventListener('click', replaceAll);
+
+/* ---------- drawing ---------- */
+const SVGNS = 'http://www.w3.org/2000/svg';
+function strokeEl(s, i) {
+  const p = document.createElementNS(SVGNS, 'path');
+  p.setAttribute('d', s.d); p.setAttribute('stroke', s.c); p.setAttribute('stroke-width', s.w); p.setAttribute('fill', 'none');
+  p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round');
+  if (s.t === 'hl') { p.setAttribute('stroke-opacity', '0.4'); p.setAttribute('class', 'hl'); p.setAttribute('stroke-linecap', 'butt'); }
+  if (i != null) p.dataset.i = i;
+  return p;
+}
+function renderInk() { inkEl.replaceChildren(...(E.body ? E.body.ink : []).map((s, i) => strokeEl(s, i))); }
+function setTool(t) {
+  E.tool = t;
+  editorEl.classList.toggle('drawing', t !== 'select'); editorEl.classList.toggle('erasing', t === 'eraser');
+  $$('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  renderDrawControls();
+}
+function renderDrawControls() {
+  const color = E.tool === 'hl' ? E.hlColor : E.inkColor;
+  $('#swatches').innerHTML = INK_COLORS.map(c => `<button class="swatch ${c === color ? 'on' : ''}" data-ink="${c}" style="background:${c}" title="${c}" aria-label="Color ${c}"></button>`).join('');
+  $('#thicks').innerHTML = THICKS.map(w => `<button class="thick ${w === E.inkW ? 'on' : ''}" data-thick="${w}" title="${w === 2 ? 'Thin' : w === 4 ? 'Medium' : 'Thick'}" aria-label="${w === 2 ? 'Thin' : w === 4 ? 'Medium' : 'Thick'}"><i style="width:${w + 3}px;height:${w + 3}px"></i></button>`).join('');
+}
+const r1 = v => Math.round(v * 10) / 10;
+function inkPoint(e) { const r = pagesEl.getBoundingClientRect(); const z = r.width / parseFloat(pagesEl.style.width); return [r1((e.clientX - r.left) / z), r1((e.clientY - r.top) / z)]; }
+function smoothPath(p) {
+  if (p.length < 3) { const a = p[0], b = p[p.length - 1]; return `M${a[0]} ${a[1]} L${b[0] + (p.length === 1 ? 0.1 : 0)} ${b[1]}`; }
+  let d = `M${p[0][0]} ${p[0][1]}`;
+  for (let i = 1; i < p.length - 1; i++) d += ` Q${p[i][0]} ${p[i][1]} ${r1((p[i][0] + p[i + 1][0]) / 2)} ${r1((p[i][1] + p[i + 1][1]) / 2)}`;
+  const l = p[p.length - 1]; return d + ` L${l[0]} ${l[1]}`;
+}
+let stroke = null, strokeNode = null, erasing = false;
+function eraseAt(e) {
+  const hits = new Set();
+  for (const [dx, dy] of [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5]]) for (const el of document.elementsFromPoint(e.clientX + dx, e.clientY + dy)) if (el.tagName === 'path' && inkEl.contains(el)) hits.add(+el.dataset.i);
+  if (!hits.size) return;
+  E.body.ink = E.body.ink.filter((s, i) => !hits.has(i)); renderInk(); E.inkDirty = true;
+}
+inkEl.addEventListener('pointerdown', e => {
+  if (E.tool === 'select' || !E.id) return;
+  e.preventDefault(); inkEl.setPointerCapture(e.pointerId); hist.flush();
+  if (E.tool === 'eraser') { erasing = true; eraseAt(e); return; }
+  const hl = E.tool === 'hl';
+  stroke = { t: hl ? 'hl' : 'pen', c: hl ? E.hlColor : E.inkColor, w: hl ? E.inkW * 3 + 8 : E.inkW, pts: [inkPoint(e)] };
+  strokeNode = strokeEl({ t: stroke.t, c: stroke.c, w: stroke.w, d: smoothPath(stroke.pts) });
+  inkEl.appendChild(strokeNode);
+});
+inkEl.addEventListener('pointermove', e => {
+  if (stroke) { const p = inkPoint(e), l = stroke.pts[stroke.pts.length - 1]; if (Math.hypot(p[0] - l[0], p[1] - l[1]) > 1.2) { stroke.pts.push(p); strokeNode.setAttribute('d', smoothPath(stroke.pts)); } }
+  else if (erasing) eraseAt(e);
+});
+function endStroke() {
+  if (stroke) { E.body.ink.push({ t: stroke.t, c: stroke.c, w: stroke.w, d: smoothPath(stroke.pts) }); stroke = null; strokeNode = null; renderInk(); hist.commit(); scheduleSave(); }
+  if (erasing) { erasing = false; if (E.inkDirty) { E.inkDirty = false; hist.commit(); scheduleSave(); } }
+}
+inkEl.addEventListener('pointerup', endStroke);
+inkEl.addEventListener('pointercancel', endStroke);
+const validInk = arr => (Array.isArray(arr) ? arr : []).filter(s => s && /^#[0-9a-f]{3,8}$/i.test(s.c) && /^[MLQ0-9.\s-]+$/.test(s.d) && +s.w > 0 && +s.w < 80).map(s => ({ t: s.t === 'hl' ? 'hl' : 'pen', c: s.c, w: +s.w, d: s.d }));
+
+/* ---------- read aloud, spelling, word count ---------- */
+function stopRead() { try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) { /* ignore */ } setOn('read', false); }
+function toggleRead() {
+  if (!('speechSynthesis' in window)) { toast('Read Aloud isn’t available here'); return; }
+  if (speechSynthesis.speaking) { stopRead(); return; }
+  const sel = selInDoc() ? String(getSelection()).trim() : '';
+  const text = (sel || docEl.innerText || '').trim(); if (!text) return;
+  const u = new SpeechSynthesisUtterance(text); u.onend = u.onerror = () => setOn('read', false);
+  speechSynthesis.speak(u); setOn('read', true);
+  toast(sel ? 'Reading your selection' : 'Reading the document. Click Read Aloud again to stop.');
+}
+function toggleSpell() { E.spell = !E.spell; docEl.spellcheck = E.spell; setOn('spell', E.spell); docEl.blur(); restoreSel(); toast(E.spell ? 'Spelling check is on' : 'Spelling check is off'); }
+function wordCountDialog() {
+  if (!E.id) return;
+  const t = docEl.innerText || '';
+  const paras = [...docEl.querySelectorAll('p,h1,h2,h3,h4,li')].filter(p => p.textContent.trim() && !p.closest('.toc')).length;
+  const nf = n => n.toLocaleString();
+  openModal(`<h3>Word count</h3><p class="sub">${esc(E.meta.title)}</p><div class="stats">
+    <span>Pages</span><b>${nf(E.pages)}</b><span>Words</span><b>${nf(countWords(t))}</b>
+    <span>Characters (no spaces)</span><b>${nf(t.replace(/\s/g, '').length)}</b><span>Characters (with spaces)</span><b>${nf(t.replace(/\n/g, '').length)}</b>
+    <span>Paragraphs</span><b>${nf(paras)}</b></div>
+    <div class="modal-actions"><button class="btn btn-primary" data-m="cancel">Close</button></div>`, { onClose: () => restoreSel() });
+}
+
+/* ---------- import & export ---------- */
+let mammothP = null;
+function loadMammoth() {
+  if (window.mammoth) return Promise.resolve(window.mammoth);
+  if (!mammothP) mammothP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = DESK ? 'vendor/mammoth.browser.min.js' : 'https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js'; s.onload = () => window.mammoth ? res(window.mammoth) : rej(new Error('missing')); s.onerror = () => { mammothP = null; rej(new Error('load')); }; document.head.appendChild(s); });
+  return mammothP;
+}
+async function importFiles(files) {
+  let lastId = null;
+  for (const f of files) { const id = await importFile(f); if (id) lastId = id; }
+  if (lastId) openDoc(lastId);
+}
+async function importFile(file) {
+  const name = file.name.replace(/\.[^.]+$/, '') || 'Untitled';
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  let html = '', extra = {}, loc = 'Opened from ' + file.name;
+  try {
+    if (ext === 'docx') {
+      toast('Opening ' + file.name + '…', 6000);
+      const m = await loadMammoth();
+      const res = await m.convertToHtml({ arrayBuffer: await file.arrayBuffer() }, { styleMap: ["p[style-name='Title'] => p.title:fresh", "p[style-name='Subtitle'] => p.subtitle:fresh", "p[style-name='Quote'] => p.quote:fresh", "p[style-name='Intense Quote'] => p.quote:fresh", "p[style-name='No Spacing'] => p.nospace:fresh"] });
+      html = sanitize(res.value);
+    } else if (ext === 'html' || ext === 'htm') {
+      const d = new DOMParser().parseFromString(await file.text(), 'text/html'); html = sanitize(d.body ? d.body.innerHTML : '');
+    } else if (ext === 'md' || ext === 'markdown') html = mdToHtml(await file.text());
+    else if (ext === 'txt') html = textToHtml(await file.text());
+    else if (ext === 'ohdoc') {
+      const j = JSON.parse(await file.text());
+      html = sanitize(String(j.html || ''), true);
+      const st = j.settings || {}; const okM = st.margins && typeof st.margins === 'object' ? { t: +st.margins.t || 96, b: +st.margins.b || 96, l: +st.margins.l || 96, r: +st.margins.r || 96 } : (MARGINS[st.margins] ? st.margins : 'normal');
+      extra = { ink: validInk(j.ink), comments: (Array.isArray(j.comments) ? j.comments : []).filter(c => c && /^[a-z0-9]+$/i.test(c.id)).map(c => ({ id: c.id, text: String(c.text || ''), author: String(c.author || 'Micah Still'), ts: +c.ts || Date.now(), resolved: !!c.resolved })),
+        settings: { size: SIZES[st.size] || st.size === 'custom' ? st.size : 'letter', custom: st.custom && +st.custom.w > 0 && +st.custom.h > 0 ? { w: clamp(+st.custom.w, 96, 2112), h: clamp(+st.custom.h, 96, 2112) } : undefined, orient: st.orient === 'landscape' ? 'landscape' : 'portrait', margins: okM, header: String(st.header || ''), footer: String(st.footer || ''), pageNum: ['none', 'left', 'center', 'right', 'top-right'].includes(st.pageNum) ? st.pageNum : 'none', pageNumFmt: ['page', 'num', 'of'].includes(st.pageNumFmt) ? st.pageNumFmt : 'page', diffFirst: !!st.diffFirst } };
+      if (j.title) loc = 'Opened from ' + file.name;
+    } else if (ext === 'doc') { toast('Old .doc files can’t be opened yet. Save it as .docx in Word first.', 4500); return null; }
+    else { toast('Oholio Docs opens .docx, .html, .txt, .md and .ohdoc files', 4000); return null; }
+  } catch (err) {
+    toast(ext === 'docx' && /load|missing/.test(err.message) ? (DESK ? 'Couldn’t start the Word reader. Try again.' : 'Couldn’t load the Word reader. Check your internet connection.') : 'Couldn’t open ' + file.name, 4000);
+    return null;
+  }
+  return createDoc(name, html || '<p><br></p>', loc, extra);
+}
+const safeName = t => (String(t).replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim() || 'Document');
+let downloadsNS = null;
+(async () => { try { if (window.claude && typeof window.claude.use === 'function') downloadsNS = await window.claude.use('downloads'); } catch (e) { downloadsNS = null; } })();
+async function download(name, mime, data) {
+  if (downloadsNS) {
+    try { await downloadsNS.save({ filename: name, data: data instanceof Blob ? data : new Blob([data], { type: mime }) }); toast('Saved ' + name); }
+    catch (e) { const c = e && e.code; if (c === 'declined') return; toast(c === 'rate_limited' ? 'One moment, then try again' : c === 'rejected_extension' ? 'That file type can’t be saved here' : 'Couldn’t save the file', 3500); }
+    return;
+  }
+  if (inFrame) toast('Downloads are blocked in this preview. They work in the desktop app.', 4000);
+  try {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: mime })); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    if (!inFrame && !DESK) toast('Saved ' + name);
+  } catch (e) { toast('Couldn’t save the file'); }
+}
+const DOC_CSS = `@counter-style decimal-paren{system:extends decimal;suffix:") "}ol ol{list-style-type:lower-alpha}ol ol ol{list-style-type:lower-roman}body{font-family:'Times New Roman',serif;font-size:12pt;line-height:1.15;color:#1b1c22}p{margin:0 0 8pt}h1,h2,h3{color:#2b37b8;font-weight:bold}h1{font-size:18pt;margin:16pt 0 6pt}h2{font-size:14pt;margin:12pt 0 4pt}h3{font-size:12pt;margin:10pt 0 4pt}p.title{font-size:28pt;margin:0 0 4pt}p.subtitle{font-size:14pt;color:#5d6070;margin:0 0 14pt}p.nospace{margin:0}p.quote{font-style:italic;color:#5d6070;border-left:3px solid #9bb1ff;padding-left:14px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #c9ccd6;padding:5px 8px;vertical-align:top;text-align:left}th{background:#f1f3ff}a{color:#3f4ff0}.toc-row{display:block;color:#1b1c22;text-decoration:none}.toc-n{float:right}.toc-title{font-size:16pt;color:#2b37b8}.endnotes{font-size:10pt;border-top:1px solid #ccc;margin-top:18pt;padding-top:8pt}`;
+let jszipP = null;
+function loadJSZip() {
+  if (window.JSZip) return Promise.resolve(window.JSZip);
+  if (!jszipP) jszipP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = DESK ? 'vendor/jszip.min.js' : 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'; s.onload = () => window.JSZip ? res(window.JSZip) : rej(new Error('missing')); s.onerror = () => { jszipP = null; rej(new Error('load')); }; document.head.appendChild(s); });
+  return jszipP;
+}
+/* ---------- Word (.docx) writer: turns the page into real WordprocessingML ---------- */
+const XE = v => String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const colorCx = document.createElement('canvas').getContext('2d');
+function hexColor(v) {
+  if (!v || /transparent/i.test(v)) return null;
+  colorCx.fillStyle = '#010203'; colorCx.fillStyle = v; const f = colorCx.fillStyle;
+  if (f === '#010203') return null;
+  if (f[0] === '#') return f.slice(1).toUpperCase();
+  const m = f.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/);
+  if (!m || (m[4] != null && +m[4] < 0.1)) return null;
+  return [m[1], m[2], m[3]].map(x => (Math.round(+x)).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+const toPt = v => { const n = parseFloat(v); if (isNaN(n)) return null; if (/pt$/.test(v)) return n; if (/px$/.test(v)) return n * 0.75; if (/in$/.test(v)) return n * 72; return null; };
+const pxOf = v => { const n = parseFloat(v); if (isNaN(n)) return 0; if (/pt$/.test(v)) return n / 0.75; if (/in$/.test(v)) return n * 96; return /px$/.test(v) ? n : 0; };
+const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+const BRNODE = document.createElement('br');
+const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W_NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>`
+  + '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
+  + '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="320" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="2B37B8"/><w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr></w:style>'
+  + '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="2B37B8"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>'
+  + '<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="200" w:after="80"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="2B37B8"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:style>'
+  + '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="80" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="56"/><w:szCs w:val="56"/></w:rPr></w:style>'
+  + '<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="280"/></w:pPr><w:rPr><w:color w:val="5D6070"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>'
+  + '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="9BB1FF"/></w:pBdr><w:spacing w:before="200" w:after="200"/><w:ind w:left="200"/></w:pPr><w:rPr><w:i/><w:iCs/><w:color w:val="5D6070"/></w:rPr></w:style>'
+  + '<w:style w:type="paragraph" w:styleId="NoSpacing"><w:name w:val="No Spacing"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:style>'
+  + '<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="40"/><w:contextualSpacing/></w:pPr></w:style>'
+  + '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="3F4FF0"/><w:u w:val="single"/></w:rPr></w:style>'
+  + '<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="C9CCD6"/><w:left w:val="single" w:sz="4" w:space="0" w:color="C9CCD6"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="C9CCD6"/><w:right w:val="single" w:sz="4" w:space="0" w:color="C9CCD6"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="C9CCD6"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="C9CCD6"/></w:tblBorders><w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="115" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="115" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style></w:styles>';
+function docxParts(root, imgSizes, contentPx) {
+  const rels = [], media = [], nums = [], absKeys = [];
+  const contentTw = Math.round(contentPx * 15);
+  let docPr = 0;
+  const addRel = (type, target, ext) => { const id = 'rId' + (100 + rels.length + 1); rels.push({ id, type, target, ext }); return id; };
+  const newNum = (ordered, fmt, lvl, start) => { const key = (ordered ? 'o:' : 'u:') + fmt; let a = absKeys.indexOf(key); if (a < 0) { absKeys.push(key); a = absKeys.length - 1; } nums.push({ id: nums.length + 1, abs: a, ordered, lvl, start: start || 1 }); return nums.length; };
+  const fmtFrom = (el, f) => {
+    const g = { ...f }, t = el.tagName;
+    if (t === 'B' || t === 'STRONG') g.b = true; if (t === 'I' || t === 'EM') g.i = true; if (t === 'U' || t === 'INS') g.u = true;
+    if (t === 'S' || t === 'STRIKE' || t === 'DEL') g.s = true; if (t === 'SUB') g.va = 'subscript'; if (t === 'SUP') g.va = 'superscript'; if (t === 'CODE') g.font = 'Courier New';
+    const st = el.style; if (!st) return g;
+    const fw = st.fontWeight; if (fw === 'bold' || +fw >= 600) g.b = true; else if (fw === 'normal' || (+fw && +fw < 600)) g.b = false;
+    if (st.fontStyle === 'italic') g.i = true; else if (st.fontStyle === 'normal') g.i = false;
+    const td = st.textDecorationLine || st.textDecoration; if (td) { if (/underline/.test(td)) g.u = true; if (/line-through/.test(td)) g.s = true; if (td === 'none') { g.u = false; g.s = false; } }
+    if (st.color) { const c = hexColor(st.color); if (c) g.color = c; }
+    if (st.backgroundColor) g.shd = hexColor(st.backgroundColor);
+    const pt = toPt(st.fontSize); if (pt) g.sz = pt;
+    if (st.fontFamily) g.font = cleanFont(st.fontFamily);
+    if (st.verticalAlign === 'super') g.va = 'superscript'; if (st.verticalAlign === 'sub') g.va = 'subscript';
+    return g;
+  };
+  const rPr = f => {
+    let x = '';
+    if (f.link) x += '<w:rStyle w:val="Hyperlink"/>';
+    if (f.font) x += `<w:rFonts w:ascii="${XE(f.font)}" w:hAnsi="${XE(f.font)}" w:cs="${XE(f.font)}"/>`;
+    if (f.b) x += '<w:b/><w:bCs/>'; if (f.i) x += '<w:i/><w:iCs/>'; if (f.s) x += '<w:strike/>';
+    if (f.color) x += `<w:color w:val="${f.color}"/>`;
+    if (f.sz) x += `<w:sz w:val="${Math.round(f.sz * 2)}"/><w:szCs w:val="${Math.round(f.sz * 2)}"/>`;
+    if (f.u) x += '<w:u w:val="single"/>';
+    if (f.shd) x += `<w:shd w:val="clear" w:color="auto" w:fill="${f.shd}"/>`;
+    if (f.va) x += `<w:vertAlign w:val="${f.va}"/>`;
+    return x ? `<w:rPr>${x}</w:rPr>` : '';
+  };
+  const textRuns = (text, f) => { if (!text) return ''; const pr = rPr(f); return text.replace(/​/g, '').split(/(\t|\n)/).map(p => p === '\t' ? `<w:r>${pr}<w:tab/></w:r>` : p === '\n' ? `<w:r>${pr}<w:br/></w:r>` : p ? `<w:r>${pr}<w:t xml:space="preserve">${XE(p)}</w:t></w:r>` : '').join(''); };
+  const trailingBr = c => { let n = c.nextSibling; while (n && n.nodeType === 3 && !n.data) n = n.nextSibling; return !n; };
+  const imageRun = img => {
+    const m = (img.getAttribute('src') || '').match(/^data:image\/(png|jpe?g|gif);base64,(.+)$/i); if (!m) return '';
+    const ext = m[1].toLowerCase().replace('jpeg', 'jpg'), name = `image${media.length + 1}.${ext}`;
+    media.push({ name, b64: m[2] });
+    const id = addRel('image', 'media/' + name);
+    let [w, h] = imgSizes.get(img) || [300, 200]; if (w > contentPx) { h = h * contentPx / w; w = contentPx; }
+    const cx = Math.round(w * 9525), cy = Math.round(h * 9525), n = ++docPr;
+    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="Picture ${n}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${n}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  };
+  const inl = (node, f) => {
+    let out = '';
+    for (const c of node.childNodes) {
+      if (c.nodeType === 3) { out += textRuns(c.data, f); continue; }
+      if (c.nodeType !== 1) continue;
+      const t = c.tagName;
+      if (t === 'BR') { if (c === BRNODE || !trailingBr(c)) out += '<w:r><w:br/></w:r>'; continue; }
+      if (t === 'IMG') { out += imageRun(c); continue; }
+      if (t === 'UL' || t === 'OL' || t === 'TABLE') continue;
+      if (t === 'A') {
+        const href = (c.getAttribute('href') || '').trim(), g = fmtFrom(c, f);
+        if (/^(https?:|mailto:|tel:)/i.test(href) && !f.link) out += `<w:hyperlink r:id="${addRel('hyperlink', href, true)}" w:history="1">${inl(c, { ...g, link: true })}</w:hyperlink>`;
+        else out += inl(c, g);
+        continue;
+      }
+      out += inl(c, fmtFrom(c, f));
+    }
+    return out;
+  };
+  const pPr = (el, o = {}) => {
+    let x = '';
+    if (o.style) x += `<w:pStyle w:val="${o.style}"/>`;
+    if (o.num) x += `<w:numPr><w:ilvl w:val="${o.num.lvl}"/><w:numId w:val="${o.num.id}"/></w:numPr>`;
+    if (o.bdr) x += o.bdr;
+    if (o.tabs) x += o.tabs;
+    const st = el && el.style; let sp = '';
+    if (st) { const b = toPt(st.marginTop), a = toPt(st.marginBottom); if (b != null) sp += ` w:before="${Math.round(b * 20)}"`; if (a != null) sp += ` w:after="${Math.round(a * 20)}"`; if (/^[\d.]+$/.test(st.lineHeight || '')) sp += ` w:line="${Math.round(parseFloat(st.lineHeight) * 240)}" w:lineRule="auto"`; }
+    if (o.cell && !/w:after/.test(sp)) sp += ' w:after="0"';
+    if (sp) x += `<w:spacing${sp}/>`;
+    let ind = '';
+    if (st) { const l = pxOf(st.marginLeft), r = pxOf(st.marginRight); if (l) ind += ` w:left="${Math.round(l * 15)}"`; if (r) ind += ` w:right="${Math.round(r * 15)}"`; }
+    if (o.indLeft && !ind) ind = ` w:left="${o.indLeft}"`;
+    if (ind) x += `<w:ind${ind}/>`;
+    const jc = { center: 'center', right: 'right', end: 'right', justify: 'both' }[(st && st.textAlign) || o.align];
+    if (jc) x += `<w:jc w:val="${jc}"/>`;
+    return x ? `<w:pPr>${x}</w:pPr>` : '';
+  };
+  const para = (el, o, ctx) => { const opts = { ...(ctx.p || {}), ...o }; if (!opts.style) delete opts.style; return `<w:p>${pPr(el, opts)}${inl(el, fmtFrom(el, ctx.f || {}))}</w:p>`; };
+  const BLOCK = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'TABLE', 'HR', 'BLOCKQUOTE', 'PRE', 'FIGURE', 'SECTION', 'ARTICLE', 'DIV']);
+  const blocks = (container, ctx = {}) => {
+    let out = '', pend = null;
+    const flush = () => { if (pend && pend.some(n => n.nodeType === 1 || n.data.trim())) out += `<w:p>${pPr(null, ctx.p || {})}${inl({ childNodes: pend }, ctx.f || {})}</w:p>`; pend = null; };
+    for (const c of [...container.childNodes]) {
+      if (c.nodeType === 1 && BLOCK.has(c.tagName)) { flush(); out += block(c, ctx); }
+      else if (c.nodeType === 1 || c.nodeType === 3) (pend = pend || []).push(c);
+    }
+    flush();
+    return out;
+  };
+  const listXml = (list, lvl, ctx) => {
+    const ordered = list.tagName === 'OL';
+    const own = Object.keys(LIST_CSS).find(k => LIST_CSS[k].replace(/\s+/g, ' ') === (list.style.listStyleType || '').trim().replace(/\s+/g, ' '));
+    const kind = own || (ordered ? ['decimal', 'lower-alpha', 'lower-roman'][lvl % 3] : ['disc', 'circle', 'square'][lvl % 3]);
+    const id = newNum(ordered, kind, lvl, Math.max(1, parseInt(list.getAttribute('start'), 10) || 1));
+    let out = '';
+    for (const li of list.children) {
+      if (li.tagName === 'UL' || li.tagName === 'OL') { out += listXml(li, Math.min(lvl + 1, 8), ctx); continue; }
+      if (li.tagName !== 'LI') { out += block(li, ctx); continue; }
+      const flat = [], subs = [];
+      for (const c of li.childNodes) {
+        if (c.nodeType === 1 && (c.tagName === 'UL' || c.tagName === 'OL')) subs.push(c);
+        else if (c.nodeType === 1 && /^(P|H[1-6]|DIV)$/.test(c.tagName)) { if (flat.length) flat.push(BRNODE); flat.push(...c.childNodes); }
+        else flat.push(c);
+      }
+      out += `<w:p>${pPr(li, { style: 'ListParagraph', num: { id, lvl } })}${inl({ childNodes: flat }, fmtFrom(li, ctx.f || {}))}</w:p>`;
+      for (const sub of subs) out += listXml(sub, Math.min(lvl + 1, 8), ctx);
+    }
+    return out;
+  };
+  const tableXml = (tbl, ctx) => {
+    const rows = [...tbl.rows]; if (!rows.length) return '';
+    const cols = Math.max(1, ...rows.map(r => [...r.cells].reduce((a, c) => a + (c.colSpan || 1), 0)));
+    const cw = Math.floor(contentTw / cols);
+    let x = `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="${cw * cols}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${`<w:gridCol w:w="${cw}"/>`.repeat(cols)}</w:tblGrid>`;
+    rows.forEach((r, ri) => {
+      const head = ri === 0 && [...r.cells].every(c => c.tagName === 'TH');
+      x += `<w:tr>${head ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}`;
+      for (const c of r.cells) {
+        const span = c.colSpan || 1, th = c.tagName === 'TH';
+        let inner = blocks(c, { ...ctx, f: th ? { ...(ctx.f || {}), b: true } : (ctx.f || {}), p: { ...(ctx.p || {}), cell: true } });
+        if (!inner || /<\/w:tbl>$/.test(inner)) inner += '<w:p><w:pPr><w:spacing w:after="0"/></w:pPr></w:p>';
+        x += `<w:tc><w:tcPr><w:tcW w:w="${cw * span}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${th ? '<w:shd w:val="clear" w:color="auto" w:fill="F1F3FF"/>' : ''}</w:tcPr>${inner}</w:tc>`;
+      }
+      x += '</w:tr>';
+    });
+    return x + '</w:tbl>';
+  };
+  const tocXml = toc => {
+    let x = `<w:p><w:pPr><w:spacing w:after="120"/></w:pPr>${textRuns('Contents', { color: '2B37B8', sz: 16 })}</w:p>`;
+    for (const row of toc.querySelectorAll('.toc-row')) {
+      const lvl = +((row.className.match(/l(\d)/) || [])[1] || 1);
+      const t = (row.querySelector('.toc-t') || {}).textContent || '', n = (row.querySelector('.toc-n') || {}).textContent || '';
+      x += `<w:p><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${contentTw}"/></w:tabs><w:spacing w:after="40"/>${lvl > 1 ? `<w:ind w:left="${(lvl - 1) * 432}"/>` : ''}</w:pPr>${textRuns(t, {})}<w:r><w:tab/></w:r>${textRuns(n, {})}</w:p>`;
+    }
+    return x;
+  };
+  const block = (el, ctx) => {
+    const t = el.tagName, cl = el.classList;
+    if (cl.contains('pgbreak')) return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+    if (cl.contains('toc')) return tocXml(el);
+    if (cl.contains('endnotes')) return '<w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="4" w:space="1" w:color="C9CCD6"/></w:pBdr><w:spacing w:before="360" w:after="0"/></w:pPr></w:p>' + blocks(el, { ...ctx, f: { ...(ctx.f || {}), sz: 10 } });
+    if (/^H[1-6]$/.test(t)) return para(el, { style: 'Heading' + Math.min(3, +t[1]) }, ctx);
+    if (t === 'P' || t === 'PRE') { const k = ['title', 'subtitle', 'quote', 'nospace'].find(c => cl.contains(c)); return para(el, { style: k ? { title: 'Title', subtitle: 'Subtitle', quote: 'Quote', nospace: 'NoSpacing' }[k] : undefined }, ctx); }
+    if (t === 'BLOCKQUOTE') return blocks(el, { ...ctx, p: { ...(ctx.p || {}), indLeft: 720 } });
+    if (t === 'UL' || t === 'OL') return listXml(el, 0, ctx);
+    if (t === 'TABLE') return tableXml(el, ctx);
+    if (t === 'HR') return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="C9CCD6"/></w:pBdr></w:pPr></w:p>';
+    return blocks(el, ctx);
+  };
+  let body = blocks(root);
+  if (!/<\/w:p>$/.test(body)) body += '<w:p/>';
+  const BULLETS = { disc: '•', circle: '◦', square: '▪', dash: '–', check: '✓', arrow: '➤' };
+  const ORD = { 'lower-alpha': 'lowerLetter', 'upper-alpha': 'upperLetter', 'lower-roman': 'lowerRoman', 'upper-roman': 'upperRoman', 'decimal-paren': 'decimal' };
+  const absXml = (key, id) => {
+    const ordered = key[0] === 'o', fmt = key.slice(2); let lv = '';
+    for (let i = 0; i < 9; i++) {
+      const nf = ordered ? (ORD[fmt] || 'decimal') : 'bullet';
+      const text = ordered ? `%${i + 1}${fmt === 'decimal-paren' ? ')' : '.'}` : (BULLETS[fmt] || '•');
+      lv += `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${nf}"/><w:lvlText w:val="${XE(text)}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${720 * (i + 1)}" w:hanging="360"/></w:pPr>${ordered ? '' : '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/></w:rPr>'}</w:lvl>`;
+    }
+    return `<w:abstractNum w:abstractNumId="${id}"><w:multiLevelType w:val="hybridMultilevel"/>${lv}</w:abstractNum>`;
+  };
+  const numbering = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering ${W_NS}>${absKeys.map(absXml).join('')}${nums.map(n => `<w:num w:numId="${n.id}"><w:abstractNumId w:val="${n.abs}"/>${n.ordered ? `<w:lvlOverride w:ilvl="${n.lvl}"><w:startOverride w:val="${n.start}"/></w:lvlOverride>` : ''}</w:num>`).join('')}</w:numbering>`;
+  return { body, rels, media, numbering, textRuns };
+}
+async function buildDocx(title, W, Hh, m, s) {
+  const JSZip = await loadJSZip();
+  const t = document.createElement('template'); t.innerHTML = cleanHTML(true);
+  const live = [...docEl.querySelectorAll('img')], sizes = new Map();
+  [...t.content.querySelectorAll('img')].forEach((img, i) => { const l = live[i]; if (l) sizes.set(img, [l.offsetWidth || l.naturalWidth || 300, l.offsetHeight || l.naturalHeight || 200]); });
+  const P = docxParts(t.content, sizes, W - m.l - m.r);
+  const tw = v => Math.round(v * 15);
+  const fld = instr => `<w:fldSimple w:instr=" ${instr} "><w:r><w:rPr><w:color w:val="5D6070"/><w:sz w:val="20"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>`;
+  const small = { sz: 10, color: '5D6070' };
+  const numRuns = s.pageNum === 'none' ? '' : s.pageNumFmt === 'num' ? fld('PAGE') : s.pageNumFmt === 'of' ? P.textRuns('Page ', small) + fld('PAGE') + P.textRuns(' of ', small) + fld('NUMPAGES') : P.textRuns('Page ', small) + fld('PAGE');
+  const hp = (runs, jc) => `<w:p><w:pPr><w:spacing w:after="0"/>${jc ? `<w:jc w:val="${jc}"/>` : ''}</w:pPr>${runs}</w:p>`;
+  let hdr = '', ftr = '';
+  if (s.header) hdr += hp(P.textRuns(s.header, small));
+  if (s.pageNum === 'top-right') hdr += hp(numRuns, 'right');
+  if (s.footer) ftr += hp(P.textRuns(s.footer, small), s.pageNum === 'left' ? 'right' : '');
+  if (/^(left|center|right)$/.test(s.pageNum)) ftr += hp(numRuns, s.pageNum === 'left' ? '' : s.pageNum);
+  const zip = new JSZip();
+  const exts = new Set(P.media.map(x => x.name.split('.').pop()));
+  zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${exts.has('png') ? '<Default Extension="png" ContentType="image/png"/>' : ''}${exts.has('jpg') ? '<Default Extension="jpg" ContentType="image/jpeg"/>' : ''}${exts.has('gif') ? '<Default Extension="gif" ContentType="image/gif"/>' : ''}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>${hdr ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}${ftr ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : ''}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`);
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>');
+  zip.file('docProps/core.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${XE(title)}</dc:title></cp:coreProperties>`);
+  let docRels = `<Relationship Id="rId1" Type="${REL}styles" Target="styles.xml"/><Relationship Id="rId2" Type="${REL}numbering" Target="numbering.xml"/>`;
+  if (hdr) docRels += `<Relationship Id="rId3" Type="${REL}header" Target="header1.xml"/>`;
+  if (ftr) docRels += `<Relationship Id="rId4" Type="${REL}footer" Target="footer1.xml"/>`;
+  for (const r of P.rels) docRels += `<Relationship Id="${r.id}" Type="${REL}${r.type}" Target="${XE(r.target)}"${r.ext ? ' TargetMode="External"' : ''}/>`;
+  zip.file('word/_rels/document.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${docRels}</Relationships>`);
+  const sect = `<w:sectPr>${hdr ? '<w:headerReference w:type="default" r:id="rId3"/>' : ''}${ftr ? '<w:footerReference w:type="default" r:id="rId4"/>' : ''}<w:pgSz w:w="${tw(W)}" w:h="${tw(Hh)}"${s.orient === 'landscape' ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${tw(m.t)}" w:right="${tw(m.r)}" w:bottom="${tw(m.b)}" w:left="${tw(m.l)}" w:header="${tw(Math.max(24, m.t / 2))}" w:footer="${tw(Math.max(24, m.b / 2))}" w:gutter="0"/>${s.diffFirst ? '<w:titlePg/>' : ''}</w:sectPr>`;
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W_NS} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${P.body}${sect}</w:body></w:document>`);
+  zip.file('word/styles.xml', STYLES_XML);
+  zip.file('word/numbering.xml', P.numbering);
+  if (hdr) zip.file('word/header1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${W_NS}>${hdr}</w:hdr>`);
+  if (ftr) zip.file('word/footer1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${W_NS}>${ftr}</w:ftr>`);
+  for (const x of P.media) zip.file('word/media/' + x.name, x.b64, { base64: true });
+  return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+}
+function exportBody(word) {
+  const t = document.createElement('template'); t.innerHTML = cleanHTML(true);
+  t.content.querySelectorAll('.pgbreak').forEach(p => { p.outerHTML = word ? '<br clear="all" style="page-break-before:always">' : '<div class="pgbreak" style="break-after:page"></div>'; });
+  return t.innerHTML;
+}
+async function exportDoc(kind) {
+  if (!E.id) return;
+  saveNow();
+  const title = E.meta.title || 'Document', fname = safeName(title), s = E.body.settings, [W, Hh] = pageDims(s), m = marginsOf(s);
+  const inch = v => (v / 96).toFixed(2) + 'in';
+  if (kind === 'pdf') { printDoc(); return; }
+  if (kind === 'docx') {
+    try { const blob = await buildDocx(title, W, Hh, m, s); download(fname + '.docx', blob.type, blob); }
+    catch (e) { toast('Couldn’t build the Word file. Check your internet connection and try again.', 4000); }
+  }
+  if (kind === 'html') download(fname + '.html', 'text/html', `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${DOC_CSS}body{max-width:${W - m.l - m.r}px;margin:48px auto;padding:0 20px}img{max-width:100%}</style></head><body>${exportBody(false)}</body></html>`);
+  if (kind === 'txt') download(fname + '.txt', 'text/plain', docEl.innerText);
+  if (kind === 'ohdoc') download(fname + '.ohdoc', 'application/json', JSON.stringify({ app: 'Oholio Docs', version: 1, title, html: cleanHTML(), ink: E.body.ink, comments: E.body.comments, settings: E.body.settings }));
+}
+function printDoc() {
+  const s = E.body.settings, [W, Hh] = pageDims(s), m = marginsOf(s);
+  const inch = v => (v / 96).toFixed(2) + 'in';
+  const cssStr = v => '"' + String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ') + '"';
+  const numExpr = s.pageNumFmt === 'num' ? 'counter(page)' : s.pageNumFmt === 'of' ? '"Page " counter(page) " of " counter(pages)' : '"Page " counter(page)';
+  const boxes = [];
+  if (s.header) boxes.push(`@top-left{content:${cssStr(s.header)};font:10pt 'Times New Roman',serif;color:#555}`);
+  if (s.footer) boxes.push(`@bottom-${s.pageNum === 'left' ? 'right' : 'left'}{content:${cssStr(s.footer)};font:10pt 'Times New Roman',serif;color:#555}`);
+  if (s.pageNum !== 'none') boxes.push(`@${s.pageNum === 'top-right' ? 'top-right' : 'bottom-' + s.pageNum}{content:${numExpr};font:10pt 'Times New Roman',serif;color:#555}`);
+  $('#pageStyle').textContent = `@page{size:${inch(W)} ${inch(Hh)};margin:${inch(m.t)} ${inch(m.r)} ${inch(m.b)} ${inch(m.l)};${boxes.join('')}}${s.diffFirst ? '@page:first{@top-left{content:none}@bottom-left{content:none}@bottom-center{content:none}@bottom-right{content:none}@top-right{content:none}}' : ''}`;
+  $('#printRoot').innerHTML = `<div class="dc">${exportBody(false)}</div>`;
+  if (inFrame) toast('Printing and Save as PDF work in the desktop app. This preview blocks them.', 4500);
+  setTimeout(() => { try { window.print(); } catch (e) { /* ignore */ } }, 60);
+}
+
+/* ---------- menus ---------- */
+function paletteHTML(colors, kind) {
+  return `<div class="mlabel">${kind === 'hilite' ? 'Highlight colors' : 'Colors'}</div><div class="pal">${colors.map(c => `<button data-color="${c}" style="background:${c}" title="${c}" aria-label="${c}"></button>`).join('')}</div><div class="msep"></div>
+    <button class="mi" data-color="${kind === 'hilite' ? 'none' : 'auto'}">${ic(kind === 'hilite' ? 'x' : 'baseline')}<span>${kind === 'hilite' ? 'No highlight' : 'Automatic'}</span></button>
+    <label class="mi">${ic('sparkles')}<span>More colors…</span><input type="color" data-color-input value="${kind === 'hilite' ? E.hilite : E.fore}"></label>`;
+}
+function applyColor(kind, c) {
+  if (kind === 'fore') { if (c !== 'auto') { E.fore = c; $('#foreBar').style.background = c; } docCmd(() => { exec('styleWithCSS', true); exec('foreColor', c === 'auto' ? '#1b1c22' : c); })(); }
+  else { if (c !== 'none') { E.hilite = c; $('#hiliteBar').style.background = c; } docCmd(() => { exec('styleWithCSS', true); exec('hiliteColor', c === 'none' ? 'transparent' : c); })(); }
+}
+function colorMenu(anchor, kind) {
+  openMenu(anchor, paletteHTML(kind === 'hilite' ? HILITES : PALETTE, kind), {
+    onClick: e => { const b = e.target.closest('[data-color]'); if (b) { closeMenu(); applyColor(kind, b.dataset.color); } },
+    onOpen: m => { const inp = m.querySelector('[data-color-input]'); inp.addEventListener('change', () => { const v = inp.value; closeMenu(); applyColor(kind, v); }); },
+  });
+}
+function tableMenu(anchor) {
+  const N = 8;
+  openMenu(anchor, `<div class="mlabel" id="tgLabel">Insert table</div><div class="tgrid">${Array.from({ length: N * N }, (_, i) => `<span data-r="${Math.floor(i / N) + 1}" data-c="${i % N + 1}"></span>`).join('')}</div>`, {
+    onHover: e => { const s = e.target.closest('[data-r]'); if (!s) return; const R = +s.dataset.r, C = +s.dataset.c; $$('.tgrid span', menuEl).forEach(x => x.classList.toggle('hl', +x.dataset.r <= R && +x.dataset.c <= C)); $('#tgLabel', menuEl).textContent = `${C} × ${R} table`; },
+    onClick: e => { const s = e.target.closest('[data-r]'); if (!s) return; closeMenu(); docCmd(() => insertTable(+s.dataset.r, +s.dataset.c))(); },
+  });
+}
+function symbolMenu(anchor) {
+  openMenu(anchor, `<div class="mlabel">Symbols</div><div class="sym">${SYMBOLS.map(s => `<button data-sym="${esc(s)}">${esc(s)}</button>`).join('')}</div>`, {
+    onClick: e => { const b = e.target.closest('[data-sym]'); if (b) { closeMenu(); docCmd(() => exec('insertText', b.dataset.sym))(); } },
+  });
+}
+function dateMenu(anchor) {
+  const d = new Date();
+  const fmts = [d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), d.toLocaleDateString('en-US'), d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }), `${d.getMonth() + 1}.${d.getDate()}.${String(d.getFullYear()).slice(2)}`, d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })];
+  openMenu(anchor, fmts.map(f => ({ label: f, act: docCmd(() => exec('insertText', f)) })));
+}
+function menuFor(name, anchor) {
+  const ds = docCmd;
+  switch (name) {
+    case 'font': { const cur = $('#fontLabel').textContent; openMenu(anchor, [{ head: 'Fonts' }, ...FONTS.map(f => ({ label: f, cls: 'font-item', style: `font-family:'${f}'`, check: f === cur, act: ds(() => { exec('styleWithCSS', true); exec('fontName', f); $('#fontLabel').textContent = f; }) }))]); break; }
+    case 'size': { const cur = parseFloat($('#sizeInput').value); openMenu(anchor, [...FONT_SIZES.map(s => ({ label: String(s), check: s === cur, act: ds(() => applyFontSize(s)) })), { sep: true }, { label: 'Custom size…', icon: 'pencil', act: customFontSize }]); break; }
+    case 'case': openMenu(anchor, [{ label: 'Sentence case.', act: ds(() => changeCase('sentence')) }, { label: 'lowercase', act: ds(() => changeCase('lower')) }, { label: 'UPPERCASE', act: ds(() => changeCase('upper')) }, { label: 'Capitalize Each Word', act: ds(() => changeCase('title')) }, { label: 'tOGGLE cASE', act: ds(() => changeCase('toggle')) }]); break;
+    case 'fore': colorMenu(anchor, 'fore'); break;
+    case 'hilite': colorMenu(anchor, 'hilite'); break;
+    case 'bullets': listMenu(anchor, 'bullets'); break;
+    case 'numbers': listMenu(anchor, 'numbers'); break;
+    case 'spacing': { const cur = currentLineSpacing(); openMenu(anchor, [{ head: 'Line spacing' }, ...['1', '1.15', '1.5', '2', '2.5', '3'].map(v => ({ label: v === '1' ? '1.0' : v === '2' ? '2.0' : v === '3' ? '3.0' : v, check: cur === v, act: ds(() => lineSpacing(v)) }))]); break; }
+    case 'table': tableMenu(anchor); break;
+    case 'symbol': symbolMenu(anchor); break;
+    case 'date': dateMenu(anchor); break;
+    case 'margins': { const cur = E.body.settings.margins; openMenu(anchor, [...Object.keys(MARGINS).map(k => ({ label: MARGIN_LABELS[k][0], note: MARGIN_LABELS[k][1], check: cur === k, act: () => setPage({ margins: k }) })), { sep: true }, { label: 'Custom margins…', icon: 'square-dashed', check: typeof cur === 'object', act: customMargins }]); break; }
+    case 'orient': { const cur = E.body.settings.orient; openMenu(anchor, [{ label: 'Portrait', icon: 'rectangle-vertical', check: cur === 'portrait', act: () => setPage({ orient: 'portrait' }) }, { label: 'Landscape', icon: 'rectangle-horizontal', check: cur === 'landscape', act: () => setPage({ orient: 'landscape' }) }]); break; }
+    case 'pagesize': { const cur = E.body.settings.size; openMenu(anchor, [...Object.entries(SIZES).map(([k, v]) => ({ label: v[2], note: v[3], check: cur === k, act: () => setPage({ size: k }) })), { sep: true }, { label: 'Custom size…', icon: 'pencil', check: cur === 'custom', note: cur === 'custom' && E.body.settings.custom ? `${+(E.body.settings.custom.w / 96).toFixed(2)} × ${+(E.body.settings.custom.h / 96).toFixed(2)} in` : '', act: customPageSize }]); break; }
+    case 'zoom': openMenu(anchor, [...[50, 75, 100, 125, 150, 200].map(z => ({ label: z + '%', check: Math.round(E.zoom * 100) === z, act: () => setZoom(z / 100) })), { sep: true }, { label: 'Page width', icon: 'expand', act: () => setZoom(fitWidth(), 'width') }, { label: 'One page', icon: 'file', act: () => setZoom(fitPage(), 'page') }], { alignRight: true }); break;
+  }
+}
+function fileMenu(anchor) {
+  openMenu(anchor, [
+    { label: 'New document', icon: 'file-plus', act: () => { saveNow(); newDoc(); } },
+    { label: 'Open…', icon: 'folder-open', act: () => $('#fileOpen').click() },
+    { label: 'Home', icon: 'house', act: showHome },
+    { sep: true },
+    { label: 'Save', icon: 'save', kbd: MOD + 'S', act: () => { saveNow(); toast('Saved'); } },
+    { label: 'Rename…', icon: 'pencil', act: () => renameDoc(E.id) },
+    { label: 'Make a copy', icon: 'copy', act: () => { saveNow(); const id = duplicateDoc(E.id); if (id) openDoc(id); toast('Opened a copy'); } },
+    { sep: true },
+    { label: 'Print or save as PDF…', icon: 'printer', kbd: MOD + 'P', act: () => exportDoc('pdf') },
+    { label: 'Download as Word (.docx)', icon: 'file-down', act: () => exportDoc('docx') },
+    ...(downloadsNS ? [] : [{ label: 'Download as Oholio Docs file', icon: 'download', act: () => exportDoc('ohdoc') }]),
+    { sep: true },
+    { label: 'Delete document', icon: 'trash-2', danger: true, act: () => deleteDoc(E.id) },
+    ...(DESK ? [{ sep: true }, { label: 'Check for updates', icon: 'refresh-cw', act: () => DESK.checkForUpdates(true) }, { head: `Oholio Docs ${DESK.version}` }] : []),
+  ]);
+}
+function exportMenu(anchor) {
+  openMenu(anchor, [
+    { head: 'Export' },
+    { label: 'Print or save as PDF…', icon: 'printer', act: () => exportDoc('pdf') },
+    { label: 'Word document (.docx)', icon: 'file-down', act: () => exportDoc('docx') },
+    { label: 'Web page (.html)', icon: 'globe', act: () => exportDoc('html') },
+    { label: 'Plain text (.txt)', icon: 'file-text', act: () => exportDoc('txt') },
+    ...(downloadsNS ? [] : [{ label: 'Oholio Docs file (.ohdoc)', icon: 'download', act: () => exportDoc('ohdoc') }]),
+  ], { alignRight: true });
+}
+function themeMenu(anchor) {
+  openMenu(anchor, [{ label: 'Light', icon: 'sun', check: prefs.theme === 'light', act: () => setTheme('light') }, { label: 'Dark', icon: 'moon', check: prefs.theme === 'dark', act: () => setTheme('dark') }, { label: 'Match my computer', icon: 'monitor', check: prefs.theme === 'system', act: () => setTheme('system') }], { alignRight: true });
+}
+
+/* ---------- commands ---------- */
+const fmt = q => docCmd(() => { exec('styleWithCSS', true); exec(q); });
+const CMDS = {
+  save: () => { saveNow(); toast('Saved'); },
+  undo: () => hist.undo(), redo: () => hist.redo(),
+  find: () => (F.open ? closeFind() : openFind(false)), replace: () => openFind(true),
+  cut: docCmd(() => { if (!exec('cut')) toast(`Press ${MOD}X to cut`); }),
+  copy: () => { restoreSel(); if (!exec('copy')) toast(`Press ${MOD}C to copy`); else toast('Copied'); },
+  paste: () => pasteFromClipboard(),
+  painter: () => painterPick(),
+  bold: fmt('bold'), italic: fmt('italic'), underline: fmt('underline'), strike: fmt('strikeThrough'), sub: fmt('subscript'), sup: fmt('superscript'),
+  grow: docCmd(() => stepSize(1)), shrink: docCmd(() => stepSize(-1)),
+  clear: docCmd(() => { exec('removeFormat'); exec('unlink'); setStyle('normal'); for (const b of selBlocks()) { b.removeAttribute('style'); } }),
+  fore: () => applyColor('fore', E.fore), hilite: () => applyColor('hilite', E.hilite),
+  ul: docCmd(() => exec('insertUnorderedList')), ol: docCmd(() => exec('insertOrderedList')),
+  indent: docCmd(() => indent(1)), outdent: docCmd(() => indent(-1)),
+  marks: () => { E.marks = !E.marks; editorEl.classList.toggle('marks', E.marks); setOn('marks', E.marks); schedulePaginate(); },
+  'align-left': docCmd(() => exec('justifyLeft')), 'align-center': docCmd(() => exec('justifyCenter')), 'align-right': docCmd(() => exec('justifyRight')), 'align-justify': docCmd(() => exec('justifyFull')),
+  pagebreak: docCmd(insertPageBreak), hr: docCmd(insertHR),
+  picture: () => { restoreSel(); $('#fileImg').click(); },
+  link: () => linkDialog(), comment: () => addComment(), hf: () => hfDialog(),
+  toc: docCmd(insertTOC), 'toc-update': docCmd(updateTOC), footnote: docCmd(insertFootnote),
+  spell: () => toggleSpell(), wordcount: () => wordCountDialog(), read: () => toggleRead(),
+  'cmt-prev': () => stepComment(-1), 'cmt-next': () => stepComment(1), 'cmt-del': () => deleteComment(activeCmt), 'cmt-pane': () => showCmtPane(),
+  'view-print': () => setViewMode('print'), 'view-web': () => setViewMode('web'), focus: () => toggleFocus(),
+  nav: () => toggleNav(), 'nav-close': () => { if (!$('#navPane').hidden) toggleNav(); }, 'cmt-close': () => showCmtPane(false),
+  darkpage: () => { E.darkpage = !E.darkpage; pagesEl.classList.toggle('darkpage', E.darkpage); setOn('darkpage', E.darkpage); },
+  'zoom-in': () => setZoom(E.zoom + 0.1), 'zoom-out': () => setZoom(E.zoom - 0.1), 'zoom-100': () => setZoom(1), 'zoom-width': () => setZoom(fitWidth(), 'width'), 'zoom-page': () => setZoom(fitPage(), 'page'),
+  'clear-ink': () => { if (!E.body.ink.length) { toast('There is no drawing to clear'); return; } hist.flush(); E.body.ink = []; renderInk(); hist.commit(); scheduleSave(); },
+  'row-above': docCmd(() => tableOp('row-above')), 'row-below': docCmd(() => tableOp('row-below')), 'col-left': docCmd(() => tableOp('col-left')), 'col-right': docCmd(() => tableOp('col-right')),
+  'del-row': docCmd(() => tableOp('del-row')), 'del-col': docCmd(() => tableOp('del-col')), 'del-table': docCmd(() => tableOp('del-table')), 'header-row': docCmd(() => tableOp('header-row')),
+};
+const ACTS = {
+  new: () => newDoc(), open: () => $('#fileOpen').click(), home: () => showHome(),
+  'file-menu': a => fileMenu(a), 'export-menu': a => exportMenu(a), 'theme-menu': a => themeMenu(a),
+  'upd-go': () => startUpdate(), 'upd-later': () => { UPD.hidden = true; renderUpd(); }, 'check-updates': () => DESK && DESK.checkForUpdates(true),
+};
+
+/* keep the text selection when the ribbon is clicked */
+document.addEventListener('mousedown', e => {
+  const b = e.target.closest('.ribbon button, .tabs button, .titlebar .icon-btn, .titlebar .btn, .statusbar button, .find-bar button, .focus-exit, .side-head button');
+  if (b) e.preventDefault();
+});
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-cmd],[data-act],[data-tab],[data-menu],[data-style],[data-view],[data-open],[data-fav],[data-more],[data-list],[data-theme-set],[data-tool],[data-ink],[data-thick]');
+  if (!t || menuEl.contains(t) || modalEl.contains(t)) return;
+  const d = t.dataset;
+  if (d.fav) { e.stopPropagation(); toggleFav(d.fav); return; }
+  if (d.more) { e.stopPropagation(); rowMenu(t, d.more); return; }
+  if (d.open) { openDoc(d.open); return; }
+  if (d.cmd) { const f = CMDS[d.cmd]; if (f) f(t); return; }
+  if (d.act) { const f = ACTS[d.act]; if (f) f(t); return; }
+  if (d.tab) { setTab(d.tab); return; }
+  if (d.menu) { if (E.id) { restoreSel(); menuFor(d.menu, t); } return; }
+  if (d.style) { docCmd(() => setStyle(d.style))(); return; }
+  if (d.view) { H.view = d.view; H.showAll = false; if (!E.id) renderHome(); else { showHome(); } $('#homeSearch').value = H.q; return; }
+  if (d.list) { H.list = d.list; H.showAll = false; renderHome(); return; }
+  if (d.themeSet) { setTheme(d.themeSet); return; }
+  if (d.tool) { setTool(d.tool); if (d.tool === 'select') restoreSel(); return; }
+  if (d.ink) { if (E.tool === 'hl') E.hlColor = d.ink; else { E.inkColor = d.ink; if (E.tool === 'select' || E.tool === 'eraser') setTool('pen'); } renderDrawControls(); return; }
+  if (d.thick) { E.inkW = +d.thick; if (E.tool === 'select' || E.tool === 'eraser') setTool('pen'); renderDrawControls(); }
+});
+
+/* inputs on the ribbon */
+const sizeInput = $('#sizeInput');
+sizeInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const v = parseFloat(String(sizeInput.value).replace(',', '.')); if (v > 0) docCmd(() => applyFontSize(v))(); else toast('Type a size in points, like 13 or 13.5'); } if (e.key === 'Escape') { restoreSel(); } });
+sizeInput.addEventListener('focus', () => sizeInput.select());
+$$('[data-para]').forEach(inp => {
+  inp.addEventListener('change', () => docCmd(() => applyPara(inp.dataset.para, inp.value))());
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); restoreSel(); } });
+});
+$('#zoomRange').addEventListener('input', e => setZoom(+e.target.value / 100));
+$('#sbPage').addEventListener('click', () => {
+  if (E.view === 'web' || E.pages < 2) return;
+  openModal(`<h3>Go to page</h3><div class="field"><label for="gpIn">Page number (1 to ${E.pages})</label><input id="gpIn" type="number" min="1" max="${E.pages}" value="${caretPage()}"></div><div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">Go</button></div>`, {
+    ok: box => { const n = clamp(parseInt(box.querySelector('#gpIn').value, 10) || 1, 1, E.pages); goToPage(n); },
+  });
+});
+$('#autosave').checked = prefs.autosave !== false;
+$('#autosave').addEventListener('change', e => { prefs.autosave = e.target.checked; savePrefs(); if (prefs.autosave) saveNow(); else setSaveState('unsaved'); toast(prefs.autosave ? 'AutoSave is on' : `AutoSave is off. Press ${MOD}S to save.`); });
+const titleIn = $('#docTitle');
+titleIn.addEventListener('input', () => { if (!E.meta) return; E.meta.title = titleIn.value.trim() || 'Untitled'; document.title = E.meta.title + ' · Oholio Docs'; scheduleSave(); });
+titleIn.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); restoreSel(); } });
+titleIn.addEventListener('blur', () => { if (E.meta && !titleIn.value.trim()) titleIn.value = E.meta.title; });
+$('#fileOpen').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) { if (E.id) saveNow(); importFiles(f); } });
+$('#fileImg').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) insertImageFile(f); });
+
+/* ---------- document events ---------- */
+document.addEventListener('selectionchange', () => {
+  if (!E.id) return;
+  if (selInDoc()) { E.savedRange = getRange().cloneRange(); scheduleUI(); scheduleStats(); }
+});
+docEl.addEventListener('input', e => {
+  if (e.inputType === 'insertParagraph') {
+    const b = closestIn(selStartEl(), 'p,h1,h2,h3');
+    if (b && !b.textContent && b.matches('.title,.subtitle')) b.removeAttribute('class');
+    if (b && b.dataset.hid && docEl.querySelectorAll(`:is(h1,h2,h3,h4,h5,h6)[data-hid="${CSS.escape(b.dataset.hid)}"]`).length > 1) b.removeAttribute('data-hid');
+  }
+  afterChange();
+});
+docEl.addEventListener('beforeinput', e => {
+  if (e.inputType === 'historyUndo') { e.preventDefault(); hist.undo(); }
+  else if (e.inputType === 'historyRedo') { e.preventDefault(); hist.redo(); }
+  else if (e.inputType === 'insertParagraph' && closestIn(selStartEl(), '.endnotes li')) { e.preventDefault(); exec('insertLineBreak'); }
+  else if (e.inputType === 'insertText' && e.data === ' ' && tryAutoList()) e.preventDefault();
+});
+docEl.addEventListener('paste', e => {
+  const cd = e.clipboardData; if (!cd) return;
+  e.preventDefault(); hist.flush();
+  const img = [...cd.files].find(f => f.type.startsWith('image/'));
+  if (img) { insertImageFile(img); return; }
+  const html = cd.getData('text/html'), text = cd.getData('text/plain');
+  if (html) exec('insertHTML', sanitize(html)); else if (text) insertPlain(text);
+  hist.commit();
+});
+docEl.addEventListener('drop', e => {
+  const f = [...(e.dataTransfer?.files || [])].find(x => x.type.startsWith('image/'));
+  if (f) { e.preventDefault(); const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : null; if (r) setRange(r); insertImageFile(f); }
+});
+docEl.addEventListener('click', e => {
+  const img = e.target.closest('img'); if (img && docEl.contains(img)) { selectImg(img); return; }
+  if (E.img) hideImgPop();
+  const row = e.target.closest('.toc-row'); if (row) { e.preventDefault(); goToHeading(row.dataset.hid); return; }
+  const a = e.target.closest('a[href]');
+  if (a && (e.metaKey || e.ctrlKey)) { e.preventDefault(); const l = document.createElement('a'); l.href = a.getAttribute('href'); l.target = '_blank'; l.rel = 'noopener'; l.click(); return; }
+  const c = e.target.closest('span.cmt'); if (c) { if ($('#cmtPane').hidden) showCmtPane(true); focusComment(c.dataset.cid, false); }
+});
+docEl.addEventListener('mouseup', () => { if (E.painter) setTimeout(() => { const r = getRange(); if (r && !r.collapsed && selInDoc()) painterApply(); }, 0); });
+docEl.addEventListener('keydown', e => {
+  const mod = isMac ? e.metaKey : e.ctrlKey, k = e.key.toLowerCase();
+  if (E.img && (e.key === 'Backspace' || e.key === 'Delete')) { e.preventDefault(); const img = E.img; hideImgPop(); hist.flush(); img.remove(); afterChange({ noHist: true }); hist.commit(); return; }
+  if (mod && e.altKey && /^Digit[0-3]$/.test(e.code)) { e.preventDefault(); const n = e.code.slice(-1); docCmd(() => setStyle(n === '0' ? 'normal' : 'h' + n))(); return; }
+  if (mod && !e.altKey) {
+    const map = { b: 'bold', i: 'italic', u: 'underline', e: 'align-center', l: 'align-left', j: 'align-justify', ']': 'grow', '[': 'shrink' };
+    if (k === 'z') { e.preventDefault(); if (e.shiftKey) hist.redo(); else hist.undo(); return; }
+    if (k === 'y' && !isMac) { e.preventDefault(); hist.redo(); return; }
+    if (k === 's') { e.preventDefault(); CMDS.save(); return; }
+    if (k === 'f') { e.preventDefault(); openFind(false); return; }
+    if (k === 'h' && !isMac) { e.preventDefault(); openFind(true); return; }
+    if (k === 'k') { e.preventDefault(); linkDialog(); return; }
+    if (k === 'p') { e.preventDefault(); exportDoc('pdf'); return; }
+    if (e.key === 'Enter') { e.preventDefault(); CMDS.pagebreak(); return; }
+    if (map[k] && !e.shiftKey) { e.preventDefault(); CMDS[map[k]](); return; }
+  }
+  if (e.key === 'Backspace' && !mod && !e.altKey && !e.shiftKey && listBackspace()) { e.preventDefault(); return; }
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    if (moveCell(e.shiftKey)) return;
+    const li = closestIn(selStartEl(), 'li');
+    if (li && !li.closest('.endnotes') && (e.shiftKey || !getRange().collapsed || caretAtStartOf(li))) { docCmd(() => exec(e.shiftKey ? 'outdent' : 'indent'))(); return; }
+    if (!e.shiftKey) exec('insertText', '\t');
+  }
+});
+
+/* global keys */
+document.addEventListener('keydown', e => {
+  const mod = isMac ? e.metaKey : e.ctrlKey;
+  if (e.key === 'Escape') {
+    if (e.defaultPrevented) return;
+    if (menuState) { closeMenu(); return; }
+    if (modalState) return;
+    if (E.painter) { painterPick(); return; }
+    if (F.open) { closeFind(); return; }
+    if (editorEl.classList.contains('focus-mode')) { toggleFocus(false); return; }
+    if (E.tool !== 'select') { setTool('select'); restoreSel(); return; }
+    if (E.img) hideImgPop();
+  }
+  if (!E.id && mod && e.key.toLowerCase() === 'f') { e.preventDefault(); $('#homeSearch').focus(); }
+  if (E.id && mod && !e.altKey && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y') && document.activeElement && document.activeElement.closest('.ribbon, .tabs, .titlebar') && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); if (e.key.toLowerCase() === 'y' || e.shiftKey) hist.redo(); else hist.undo(); }
+});
+addEventListener('beforeunload', () => { if (E.id) saveNow(true); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && E.id) saveNow(true); });
+
+/* ---------- desktop: updates (bottom right), menu bar ----------
+   main.js checks GitHub when the app opens and every hour. A notice appears at the bottom right; Update
+   downloads with a progress bar, installs, and reopens Oholio Docs on the new version. */
+const UPD = { info: null, busy: null, err: '', hidden: false };
+const mb = n => (n / 1048576).toFixed(n >= 104857600 ? 0 : 1) + ' MB';
+function updWhy(why) {
+  if (why === 'not-installed') return 'To update with one click, Oholio Docs needs to be in your Applications folder. Download it once and drag it into Applications.';
+  if (why === 'permission') return 'Oholio Docs can’t replace itself where it’s installed. Download the new version from the download page.';
+  if (why === 'no-package') return 'This version can’t install itself. Download it from the download page.';
+  return 'Updates install in the downloaded app.';
+}
+function renderUpd() {
+  const el = $('#updCard'); if (!el) return;
+  const logo = ($('.brand .logo') || {}).src || '';
+  let html = '';
+  if (UPD.busy) {
+    const b = UPD.busy, pct = b.total ? Math.min(100, b.got / b.total * 100) : 0;
+    const words = b.phase === 'install' ? 'Installing…' : b.phase === 'restart' ? 'Reopening Oholio Docs…' : b.total ? `Downloading… ${mb(b.got)} of ${mb(b.total)}` : 'Downloading…';
+    html = `<img src="${logo}" alt=""><div class="upd-body"><b>Updating to version ${esc(UPD.info ? UPD.info.version : '')}</b><small>${esc(words)}</small><div class="upd-bar ${b.phase === 'download' && b.total ? '' : 'indet'}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><u style="width:${pct.toFixed(1)}%"></u></div></div>`;
+  } else if (UPD.info && UPD.err && !UPD.hidden) {
+    html = `<img src="${logo}" alt=""><div class="upd-body"><b>The update didn’t finish</b><small>${esc(UPD.err)}</small><div class="upd-actions"><button class="btn" data-act="upd-later">Later</button><button class="btn btn-primary" data-act="upd-go">${ic('refresh-cw')}Try again</button></div></div>`;
+  } else if (UPD.info && !UPD.hidden) {
+    const u = UPD.info;
+    html = `<img src="${logo}" alt=""><div class="upd-body"><b>Version ${esc(u.version)} is available</b><small>${u.canInstall ? `Click Update. It downloads, installs and reopens by itself${u.size ? ` (${mb(u.size)})` : ''}. Your documents stay.` : esc(updWhy(u.why))}</small><div class="upd-actions"><button class="btn" data-act="upd-later">Later</button><button class="btn btn-primary" data-act="upd-go">${ic('download')}${u.canInstall ? 'Update' : 'Download'}</button></div></div>`;
+  }
+  el.innerHTML = html; el.hidden = !html;
+}
+function onUpd(u) {
+  if (u.state === 'available') {
+    const same = UPD.info && UPD.info.version === u.version;
+    UPD.info = { version: String(u.version), size: u.size || 0, canInstall: !!u.canInstall, why: u.why || '', url: u.url || DESK.downloadPage };
+    UPD.err = '';
+    if (!same || u.manual) UPD.hidden = false;
+  } else if (u.state === 'none') {
+    if (u.manual) toast(`You have the newest version (${DESK.version}).`);
+  } else if (u.state === 'progress') {
+    UPD.busy = { phase: u.phase, got: u.got || 0, total: u.total || 0 }; UPD.hidden = false;
+    if (u.phase === 'restart' && E.id) saveNow(true);
+  } else if (u.state === 'error') {
+    if (u.failed) { UPD.busy = null; UPD.err = u.error || 'Something went wrong.'; UPD.hidden = false; }
+    else if (u.manual) toast(u.error || 'Couldn’t check for updates.', 4000);
+  }
+  renderUpd();
+}
+function startUpdate() {
+  if (!UPD.info || UPD.busy) return;
+  if (!UPD.info.canInstall) { DESK.openExternal(UPD.info.url || DESK.downloadPage); return; }
+  if (E.id) saveNow(true);
+  UPD.err = ''; UPD.busy = { phase: 'download', got: 0, total: UPD.info.size || 0 }; renderUpd();
+  DESK.installUpdate();
+}
+function onMenu(cmd) {
+  closeMenu();
+  if (cmd === 'new') { if (E.id) saveNow(true); newDoc(); }
+  else if (cmd === 'open') $('#fileOpen').click();
+  else if (cmd === 'home') showHome();
+  else if (cmd === 'save') { if (E.id) CMDS.save(); }
+  else if (cmd === 'print') { if (E.id) exportDoc('pdf'); else toast('Open a document to print it'); }
+  else if (cmd === 'export-docx') { if (E.id) exportDoc('docx'); else toast('Open a document to save it as a Word file'); }
+  else if (cmd === 'find') { if (E.id) openFind(false); else $('#homeSearch').focus(); }
+}
+if (DESK) {
+  root.classList.add('desk', 'desk-' + DESK.platform);
+  DESK.onUpdate(onUpd);
+  DESK.onMenu(onMenu);
+  DESK.onStoreError(msg => toast('Couldn’t save to disk: ' + msg, 5000));
+}
+
+/* ---------- boot ---------- */
+function hydrateIcons() { $$('i[data-ic]').forEach(el => { el.outerHTML = ic(el.dataset.ic); }); }
+function boot() {
+  hydrateIcons();
+  applyTheme();
+  if (!Array.isArray(index) || !index.length && !sget(K_INDEX)) seed();
+  $('#foreBar').style.background = E.fore; $('#hiliteBar').style.background = E.hilite;
+  setOn('spell', true);
+  renderHome();
+  if (DESK) { const v = $('#appVer'); if (v) { v.textContent = 'Version ' + DESK.version; v.hidden = false; } }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (E.id) schedulePaginate(); });
+  const hk = (location.hash || '').slice(1);
+  if (hk === 'new') newDoc();
+}
+boot();
+}

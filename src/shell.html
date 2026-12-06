@@ -1,0 +1,428 @@
+<title>Oholio Docs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;700&family=Lora:ital,wght@0,400;0,700;1,400&family=Merriweather:ital,wght@0,400;0,700;1,400&family=Montserrat:wght@400;700&family=Open+Sans:ital,wght@0,400;0,700;1,400&family=Playfair+Display:wght@400;700&family=Roboto:ital,wght@0,400;0,700;1,400&family=Source+Serif+4:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+/*@@CSS@@*/
+</style>
+<style id="pageStyle" media="print"></style>
+<!--@@SPRITE@@-->
+<div id="app">
+
+<!-- ================= START SCREEN ================= -->
+<section id="home" class="home">
+  <nav class="rail" aria-label="Main">
+    <div class="rail-me" title="Micah Still"><span class="avatar">MS</span><span class="rail-name">Micah Still</span></div>
+    <button class="rail-btn on" data-view="home"><i data-ic="house"></i><span>Home</span></button>
+    <button class="rail-btn" data-act="new"><i data-ic="file-plus"></i><span>New</span></button>
+    <button class="rail-btn" data-view="recents"><i data-ic="clock"></i><span>Recents</span></button>
+    <button class="rail-btn" data-view="favorites"><i data-ic="star"></i><span>Favorites</span></button>
+    <button class="rail-btn" data-act="open"><i data-ic="folder-open"></i><span>Open</span></button>
+    <span class="rail-ver" id="appVer" hidden></span>
+  </nav>
+  <div class="home-main">
+    <header class="home-top">
+      <div class="brand"><img class="logo" src="@@LOGO@@" alt=""><span class="wordmark"><b>Oholio</b> Docs</span></div>
+      <label class="search"><i data-ic="search"></i><input id="homeSearch" type="search" placeholder="Search your documents" autocomplete="off" aria-label="Search your documents"></label>
+      <div class="home-actions">
+        <div class="theme-seg" role="group" aria-label="Appearance">
+          <button data-theme-set="light" title="Light mode" aria-label="Light mode"><i data-ic="sun"></i></button>
+          <button data-theme-set="dark" title="Dark mode" aria-label="Dark mode"><i data-ic="moon"></i></button>
+          <button data-theme-set="system" title="Match my computer" aria-label="Match my computer"><i data-ic="monitor"></i></button>
+        </div>
+        <button class="btn btn-primary" data-act="new"><i data-ic="plus"></i><span>New document</span></button>
+      </div>
+    </header>
+    <div class="home-scroll">
+      <div class="home-inner">
+        <section id="stripSec" class="strip-sec">
+          <div class="sec-head">
+            <button class="sec-toggle" id="stripToggle" aria-expanded="true"><i data-ic="chevron-down"></i><h2>Recent</h2></button>
+            <div class="strip-nav">
+              <button class="icon-btn" id="stripPrev" title="Scroll left" aria-label="Scroll left"><i data-ic="chevron-left"></i></button>
+              <button class="icon-btn" id="stripNext" title="Scroll right" aria-label="Scroll right"><i data-ic="chevron-right"></i></button>
+              <button class="link-btn" data-view="recents">See all</button>
+            </div>
+          </div>
+          <div class="strip" id="strip"></div>
+        </section>
+        <section class="list-sec">
+          <div class="list-head">
+            <div class="pills" id="pills" role="tablist">
+              <button class="pill on" data-list="recents" role="tab">Recents</button>
+              <button class="pill" data-list="favorites" role="tab">Favorites</button>
+            </div>
+            <h2 id="listTitle" hidden></h2>
+            <span class="list-count" id="listCount"></span>
+          </div>
+          <div class="doc-table" role="table" aria-label="Documents">
+            <div class="dt-head" role="row"><span></span><span>Name</span><button class="dt-sort" id="sortBtn">Last opened by you<i data-ic="chevron-down"></i></button><span></span></div>
+            <div id="docRows"></div>
+          </div>
+          <button class="btn more-docs" id="moreDocs" hidden>More documents</button>
+        </section>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= EDITOR ================= -->
+<section id="editor" class="editor" hidden>
+  <header class="titlebar">
+    <div class="tb-left">
+      <button class="tb-brand" data-act="home" title="Back to Home"><img class="logo" src="@@LOGO@@" alt="Home"><span class="wordmark"><b>Oholio</b> Docs</span></button>
+      <span class="tb-sep hide-sm"></span>
+      <label class="autosave hide-sm" title="Save changes automatically"><span>AutoSave</span><input type="checkbox" id="autosave" checked><span class="switch"></span></label>
+      <button class="icon-btn hide-sm" data-cmd="save" title="Save"><i data-ic="save"></i></button>
+      <button class="icon-btn" data-cmd="undo" id="undoBtn" title="Undo"><i data-ic="undo-2"></i></button>
+      <button class="icon-btn" data-cmd="redo" id="redoBtn" title="Redo"><i data-ic="redo-2"></i></button>
+    </div>
+    <div class="tb-center">
+      <input id="docTitle" class="doc-title" spellcheck="false" aria-label="Document name">
+      <span id="saveState" class="save-state hide-sm"></span>
+    </div>
+    <div class="tb-right">
+      <button class="icon-btn hide-sm" data-cmd="find" title="Find and replace"><i data-ic="search"></i></button>
+      <button class="icon-btn" id="themeBtn" data-act="theme-menu" title="Light or dark mode" aria-label="Light or dark mode"><i data-ic="sun"></i></button>
+      <button class="btn btn-primary" data-act="export-menu" title="Export or print"><i data-ic="download"></i><span>Export</span></button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Ribbon">
+    <button class="tab file-tab" data-act="file-menu">File</button>
+    <button class="tab on" data-tab="home" role="tab">Home</button>
+    <button class="tab" data-tab="insert" role="tab">Insert</button>
+    <button class="tab" data-tab="draw" role="tab">Draw</button>
+    <button class="tab" data-tab="layout" role="tab">Layout</button>
+    <button class="tab" data-tab="references" role="tab">References</button>
+    <button class="tab" data-tab="review" role="tab">Review</button>
+    <button class="tab" data-tab="view" role="tab">View</button>
+    <button class="tab ctx" data-tab="table" id="tableTab" role="tab" hidden>Table</button>
+  </nav>
+
+  <div class="ribbon" id="ribbon">
+    <!-- HOME -->
+    <div class="rb-panel" data-panel="home">
+      <div class="grp">
+        <button class="rb-big" data-cmd="paste" title="Paste"><i data-ic="clipboard-paste"></i><span>Paste</span></button>
+        <div class="grp-rows">
+          <div class="row"><button class="rb" data-cmd="cut" title="Cut"><i data-ic="scissors"></i></button><button class="rb" data-cmd="copy" title="Copy"><i data-ic="copy"></i></button></div>
+          <div class="row"><button class="rb" data-cmd="painter" title="Format Painter: copy formatting, then select text to apply it"><i data-ic="paintbrush"></i></button></div>
+        </div>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <div class="row">
+            <button class="rb font-pick" data-menu="font" title="Font"><span id="fontLabel">Times New Roman</span><i data-ic="chevron-down"></i></button>
+            <div class="size-pick" title="Font size"><input id="sizeInput" value="12" inputmode="decimal" aria-label="Font size"><button class="rb caret" data-menu="size" aria-label="Font sizes"><i data-ic="chevron-down"></i></button></div>
+            <button class="rb" data-cmd="grow" title="Increase font size"><i data-ic="a-arrow-up"></i></button>
+            <button class="rb" data-cmd="shrink" title="Decrease font size"><i data-ic="a-arrow-down"></i></button>
+            <button class="rb" data-menu="case" title="Change case"><i data-ic="case-sensitive"></i></button>
+            <button class="rb" data-cmd="clear" title="Clear all formatting"><i data-ic="remove-formatting"></i></button>
+          </div>
+          <div class="row">
+            <button class="rb" data-cmd="bold" title="Bold"><i data-ic="bold"></i></button>
+            <button class="rb" data-cmd="italic" title="Italic"><i data-ic="italic"></i></button>
+            <button class="rb" data-cmd="underline" title="Underline"><i data-ic="underline"></i></button>
+            <button class="rb" data-cmd="strike" title="Strikethrough"><i data-ic="strikethrough"></i></button>
+            <button class="rb" data-cmd="sub" title="Subscript"><i data-ic="subscript"></i></button>
+            <button class="rb" data-cmd="sup" title="Superscript"><i data-ic="superscript"></i></button>
+            <div class="split"><button class="rb" data-cmd="fore" title="Font color"><span class="color-ic"><i data-ic="baseline"></i><span class="cbar" id="foreBar"></span></span></button><button class="rb caret" data-menu="fore" aria-label="Font colors"><i data-ic="chevron-down"></i></button></div>
+            <div class="split"><button class="rb" data-cmd="hilite" title="Highlight"><span class="color-ic"><i data-ic="highlighter"></i><span class="cbar" id="hiliteBar"></span></span></button><button class="rb caret" data-menu="hilite" aria-label="Highlight colors"><i data-ic="chevron-down"></i></button></div>
+          </div>
+        </div>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <div class="row">
+            <div class="split"><button class="rb" data-cmd="ul" title="Bullets"><i data-ic="list"></i></button><button class="rb caret" data-menu="bullets" aria-label="Bullet styles"><i data-ic="chevron-down"></i></button></div>
+            <div class="split"><button class="rb" data-cmd="ol" title="Numbering"><i data-ic="list-ordered"></i></button><button class="rb caret" data-menu="numbers" aria-label="Numbering styles"><i data-ic="chevron-down"></i></button></div>
+            <button class="rb" data-cmd="outdent" title="Decrease indent"><i data-ic="indent-decrease"></i></button>
+            <button class="rb" data-cmd="indent" title="Increase indent"><i data-ic="indent-increase"></i></button>
+            <button class="rb" data-cmd="marks" title="Show formatting marks"><i data-ic="pilcrow"></i></button>
+          </div>
+          <div class="row">
+            <button class="rb" data-cmd="align-left" title="Align left"><i data-ic="align-left"></i></button>
+            <button class="rb" data-cmd="align-center" title="Center"><i data-ic="align-center"></i></button>
+            <button class="rb" data-cmd="align-right" title="Align right"><i data-ic="align-right"></i></button>
+            <button class="rb" data-cmd="align-justify" title="Justify"><i data-ic="align-justify"></i></button>
+            <button class="rb" data-menu="spacing" title="Line spacing"><i data-ic="arrow-up-down"></i></button>
+          </div>
+        </div>
+      </div>
+      <div class="grp grow">
+        <div class="styles" id="styles">
+          <button class="sty" data-style="normal"><span class="pv">AaBbCcDd</span><span class="lb">Normal</span></button>
+          <button class="sty" data-style="nospace"><span class="pv">AaBbCcDd</span><span class="lb">No Spacing</span></button>
+          <button class="sty" data-style="h1"><span class="pv" style="color:#2b37b8;font-weight:700;font-size:17px">AaBbCc</span><span class="lb">Heading 1</span></button>
+          <button class="sty" data-style="h2"><span class="pv" style="color:#2b37b8;font-weight:700">AaBbCcD</span><span class="lb">Heading 2</span></button>
+          <button class="sty" data-style="h3"><span class="pv" style="color:#2b37b8;font-weight:700;font-size:13px">AaBbCcDd</span><span class="lb">Heading 3</span></button>
+          <button class="sty" data-style="title"><span class="pv" style="font-size:21px">AaBbC</span><span class="lb">Title</span></button>
+          <button class="sty" data-style="subtitle"><span class="pv" style="color:#5d6070;letter-spacing:.03em">AaBbCcD</span><span class="lb">Subtitle</span></button>
+          <button class="sty" data-style="quote"><span class="pv" style="font-style:italic;color:#5d6070;border-left:2px solid #9bb1ff;padding-left:5px">AaBbCcD</span><span class="lb">Quote</span></button>
+        </div>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <button class="rb lbl" data-cmd="find" title="Find"><i data-ic="search"></i>Find</button>
+          <button class="rb lbl" data-cmd="replace" title="Replace"><i data-ic="replace"></i>Replace</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- INSERT -->
+    <div class="rb-panel" data-panel="insert" hidden>
+      <div class="grp">
+        <button class="rb-big" data-cmd="pagebreak" title="Start a new page"><i data-ic="between-horizontal-start"></i><span>Page Break</span></button>
+      </div>
+      <div class="grp">
+        <button class="rb-big" data-menu="table" title="Insert a table"><i data-ic="table"></i><span class="cv">Table<i data-ic="chevron-down"></i></span></button>
+        <button class="rb-big" data-cmd="picture" title="Insert a picture from your computer"><i data-ic="image"></i><span>Picture</span></button>
+      </div>
+      <div class="grp">
+        <button class="rb-big" data-cmd="link" title="Insert a link"><i data-ic="link"></i><span>Link</span></button>
+        <button class="rb-big" data-cmd="comment" title="Add a comment"><i data-ic="message-square-plus"></i><span>Comment</span></button>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <button class="rb lbl" data-cmd="hf" title="Edit header and footer"><i data-ic="panel-top"></i>Header &amp; Footer</button>
+          <button class="rb lbl" data-cmd="hf" title="Add page numbers"><i data-ic="hash"></i>Page Number</button>
+        </div>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <div class="row">
+            <button class="rb lbl" data-menu="date" title="Insert the date or time"><i data-ic="calendar"></i>Date &amp; Time</button>
+            <button class="rb lbl" data-menu="symbol" title="Insert a symbol"><i data-ic="omega"></i>Symbol</button>
+          </div>
+          <button class="rb lbl" data-cmd="hr" title="Insert a horizontal line"><i data-ic="minus"></i>Horizontal Line</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- DRAW -->
+    <div class="rb-panel" data-panel="draw" hidden>
+      <div class="grp">
+        <button class="rb-big" data-tool="select" title="Stop drawing and type"><i data-ic="mouse-pointer-2"></i><span>Select</span></button>
+        <button class="rb-big" data-tool="pen" title="Pen"><i data-ic="pen-line"></i><span>Pen</span></button>
+        <button class="rb-big" data-tool="hl" title="Highlighter"><i data-ic="highlighter"></i><span>Highlighter</span></button>
+        <button class="rb-big" data-tool="eraser" title="Eraser: drag across a stroke to remove it"><i data-ic="eraser"></i><span>Eraser</span></button>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <span class="grp-title">Color</span>
+          <div class="swatches" id="swatches"></div>
+        </div>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <span class="grp-title">Thickness</span>
+          <div class="row" id="thicks"></div>
+        </div>
+      </div>
+      <div class="grp">
+        <button class="rb-big" data-cmd="clear-ink" title="Remove all drawing from this document"><i data-ic="trash-2"></i><span>Clear Ink</span></button>
+      </div>
+    </div>
+
+    <!-- LAYOUT -->
+    <div class="rb-panel" data-panel="layout" hidden>
+      <div class="grp">
+        <button class="rb-big" data-menu="margins" title="Margins"><i data-ic="square-dashed"></i><span class="cv">Margins<i data-ic="chevron-down"></i></span></button>
+        <button class="rb-big" data-menu="orient" title="Orientation"><i data-ic="rectangle-vertical"></i><span class="cv">Orientation<i data-ic="chevron-down"></i></span></button>
+        <button class="rb-big" data-menu="pagesize" title="Page size"><i data-ic="file"></i><span class="cv">Size<i data-ic="chevron-down"></i></span></button>
+        <button class="rb-big" data-cmd="pagebreak" title="Insert a page break"><i data-ic="between-horizontal-start"></i><span>Breaks</span></button>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <span class="grp-title">Indent</span>
+          <label class="num-field">Left <input type="number" id="indL" step="0.1" min="0" max="6" data-para="indL" aria-label="Indent left in inches"></label>
+          <label class="num-field">Right <input type="number" id="indR" step="0.1" min="0" max="6" data-para="indR" aria-label="Indent right in inches"></label>
+        </div>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <span class="grp-title">Spacing</span>
+          <label class="num-field">Before <input type="number" id="spB" step="2" min="0" max="96" data-para="spB" aria-label="Space before in points"></label>
+          <label class="num-field">After <input type="number" id="spA" step="2" min="0" max="96" data-para="spA" aria-label="Space after in points"></label>
+        </div>
+      </div>
+      <div class="grp">
+        <button class="rb-big" data-menu="spacing" title="Line spacing"><i data-ic="arrow-up-down"></i><span class="cv">Line Spacing<i data-ic="chevron-down"></i></span></button>
+      </div>
+    </div>
+
+    <!-- REFERENCES -->
+    <div class="rb-panel" data-panel="references" hidden>
+      <div class="grp">
+        <button class="rb-big" data-cmd="toc" title="Insert a table of contents built from your headings"><i data-ic="list-tree"></i><span>Table of Contents</span></button>
+        <div class="grp-rows"><button class="rb lbl" data-cmd="toc-update" title="Refresh the table of contents"><i data-ic="refresh-cw"></i>Update Table</button></div>
+      </div>
+      <div class="grp">
+        <button class="rb-big" data-cmd="footnote" title="Add a numbered note at the end of the document"><i data-ic="superscript"></i><span>Insert Footnote</span></button>
+      </div>
+      <div class="grp">
+        <button class="rb-big" data-cmd="nav" title="Show your headings in a side panel"><i data-ic="panel-left"></i><span>Navigation</span></button>
+      </div>
+    </div>
+
+    <!-- REVIEW -->
+    <div class="rb-panel" data-panel="review" hidden>
+      <div class="grp">
+        <button class="rb-big on" data-cmd="spell" title="Underline spelling mistakes"><i data-ic="spell-check"></i><span>Spelling</span></button>
+        <button class="rb-big" data-cmd="wordcount" title="Word count"><i data-ic="whole-word"></i><span>Word Count</span></button>
+      </div>
+      <div class="grp">
+        <button class="rb-big" data-cmd="read" title="Read the document or selection out loud"><i data-ic="volume-2"></i><span>Read Aloud</span></button>
+      </div>
+      <div class="grp">
+        <button class="rb-big" data-cmd="comment" title="Add a comment"><i data-ic="message-square-plus"></i><span>New Comment</span></button>
+        <div class="grp-rows">
+          <div class="row"><button class="rb lbl" data-cmd="cmt-prev" title="Previous comment"><i data-ic="chevron-up"></i>Previous</button><button class="rb lbl" data-cmd="cmt-next" title="Next comment"><i data-ic="chevron-down"></i>Next</button></div>
+          <button class="rb lbl" data-cmd="cmt-del" title="Delete the selected comment"><i data-ic="trash-2"></i>Delete</button>
+        </div>
+        <button class="rb-big" data-cmd="cmt-pane" title="Show all comments"><i data-ic="message-square"></i><span>Show Comments</span></button>
+      </div>
+    </div>
+
+    <!-- VIEW -->
+    <div class="rb-panel" data-panel="view" hidden>
+      <div class="grp">
+        <button class="rb-big on" data-cmd="view-print" title="See pages as they will print"><i data-ic="file-text"></i><span>Print Layout</span></button>
+        <button class="rb-big" data-cmd="view-web" title="One continuous page"><i data-ic="globe"></i><span>Web Layout</span></button>
+        <button class="rb-big" data-cmd="focus" title="Hide everything but the page (Esc to leave)"><i data-ic="focus"></i><span>Focus</span></button>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <button class="rb lbl" data-cmd="nav" title="Navigation pane"><i data-ic="panel-left"></i>Navigation Pane</button>
+          <div class="row">
+            <button class="rb lbl" data-cmd="marks" title="Formatting marks"><i data-ic="pilcrow"></i>Marks</button>
+            <button class="rb lbl" data-cmd="darkpage" title="Dark page color"><i data-ic="moon"></i>Dark Page</button>
+          </div>
+        </div>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <div class="row">
+            <button class="rb" data-cmd="zoom-out" title="Zoom out"><i data-ic="zoom-out"></i></button>
+            <button class="rb lbl" data-cmd="zoom-100" title="Zoom to 100%">100%</button>
+            <button class="rb" data-cmd="zoom-in" title="Zoom in"><i data-ic="zoom-in"></i></button>
+          </div>
+          <div class="row">
+            <button class="rb lbl" data-cmd="zoom-width" title="Fit page width"><i data-ic="expand"></i>Page Width</button>
+            <button class="rb lbl" data-cmd="zoom-page" title="Show one whole page"><i data-ic="file"></i>One Page</button>
+          </div>
+        </div>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <span class="grp-title">Appearance</span>
+          <div class="row">
+            <button class="rb lbl" data-theme-set="light"><i data-ic="sun"></i>Light</button>
+            <button class="rb lbl" data-theme-set="dark"><i data-ic="moon"></i>Dark</button>
+            <button class="rb lbl" data-theme-set="system"><i data-ic="monitor"></i>System</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TABLE (contextual) -->
+    <div class="rb-panel" data-panel="table" hidden>
+      <div class="grp">
+        <div class="grp-rows">
+          <div class="row"><button class="rb lbl" data-cmd="row-above"><i data-ic="arrow-up-to-line"></i>Insert Above</button><button class="rb lbl" data-cmd="row-below"><i data-ic="arrow-down-to-line"></i>Insert Below</button></div>
+          <div class="row"><button class="rb lbl" data-cmd="col-left"><i data-ic="arrow-left-to-line"></i>Insert Left</button><button class="rb lbl" data-cmd="col-right"><i data-ic="arrow-right-to-line"></i>Insert Right</button></div>
+        </div>
+      </div>
+      <div class="grp">
+        <div class="grp-rows">
+          <div class="row"><button class="rb lbl" data-cmd="del-row"><i data-ic="trash-2"></i>Delete Row</button><button class="rb lbl" data-cmd="del-col"><i data-ic="trash-2"></i>Delete Column</button></div>
+          <button class="rb lbl" data-cmd="del-table"><i data-ic="trash-2"></i>Delete Table</button>
+        </div>
+      </div>
+      <div class="grp">
+        <button class="rb-big" data-cmd="header-row" title="Make the first row a header row"><i data-ic="panel-top"></i><span>Header Row</span></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <aside class="side nav-pane" id="navPane" hidden>
+      <div class="side-head"><h3>Navigation</h3><button class="icon-btn" data-cmd="nav-close" title="Close" aria-label="Close navigation"><i data-ic="x"></i></button></div>
+      <div class="nav-list" id="navList"></div>
+    </aside>
+    <div class="canvas-wrap">
+      <div class="canvas" id="canvas">
+        <div class="zoomer" id="zoomer">
+          <div class="pages" id="pages">
+            <div class="sheets" id="sheets"></div>
+            <div class="doc dc" id="doc" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Document"></div>
+            <svg class="ink" id="ink" xmlns="http://www.w3.org/2000/svg"></svg>
+          </div>
+        </div>
+      </div>
+      <div class="find-bar" id="findBar" hidden>
+        <div class="find-row">
+          <label class="find-in"><input id="findInput" placeholder="Find in document" aria-label="Find"><span class="find-count" id="findCount"></span></label>
+          <button class="icon-btn" id="findPrev" title="Previous result"><i data-ic="chevron-up"></i></button>
+          <button class="icon-btn" id="findNext" title="Next result"><i data-ic="chevron-down"></i></button>
+          <button class="icon-btn" id="findToggle" title="Replace"><i data-ic="replace"></i></button>
+          <button class="icon-btn" id="findClose" title="Close"><i data-ic="x"></i></button>
+        </div>
+        <div class="find-row" id="replaceRow" hidden>
+          <label class="find-in"><input id="replaceInput" placeholder="Replace with" aria-label="Replace with"></label>
+          <button class="btn" id="replaceOne">Replace</button>
+          <button class="btn" id="replaceAll">All</button>
+        </div>
+        <label class="find-opts"><input type="checkbox" id="findCase"> Match case</label>
+      </div>
+    </div>
+    <aside class="side cmt-pane" id="cmtPane" hidden>
+      <div class="side-head"><h3>Comments</h3><button class="icon-btn" data-cmd="cmt-close" title="Close" aria-label="Close comments"><i data-ic="x"></i></button></div>
+      <div class="cmt-list" id="cmtList"></div>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <button class="sb-item" id="sbPage" title="Go to page">Page 1 of 1</button>
+    <button class="sb-item" id="sbWords" data-cmd="wordcount" title="Word count">0 words</button>
+    <span class="sb-item sb-lang">English (US)</span>
+    <span class="flex1"></span>
+    <button class="sb-item sb-focus" data-cmd="focus" title="Focus mode"><i data-ic="focus"></i><span>Focus</span></button>
+    <button class="sb-view on" data-cmd="view-print" title="Print Layout" aria-label="Print Layout"><i data-ic="file-text"></i></button>
+    <button class="sb-view" data-cmd="view-web" title="Web Layout" aria-label="Web Layout"><i data-ic="globe"></i></button>
+    <div class="zoom">
+      <button data-cmd="zoom-out" title="Zoom out" aria-label="Zoom out"><i data-ic="minus"></i></button>
+      <input type="range" id="zoomRange" min="25" max="300" step="5" value="100" aria-label="Zoom">
+      <button data-cmd="zoom-in" title="Zoom in" aria-label="Zoom in"><i data-ic="plus"></i></button>
+      <button id="zoomPct" data-menu="zoom" title="Zoom options">100%</button>
+    </div>
+  </footer>
+  <button class="btn focus-exit" data-cmd="focus"><i data-ic="x"></i>Exit focus</button>
+</section>
+</div>
+
+<input type="file" id="fileOpen" accept=".docx,.html,.htm,.txt,.md,.markdown,.ohdoc" multiple hidden>
+<input type="file" id="fileImg" accept="image/*" hidden>
+<div id="menu" class="menu" role="menu" hidden></div>
+<div id="modal" class="modal-wrap" hidden><div class="modal" role="dialog" aria-modal="true" id="modalBox"></div></div>
+<div id="imgPop" class="img-pop" hidden>
+  <button class="rb lbl" data-img="25">Small</button>
+  <button class="rb lbl" data-img="50">Medium</button>
+  <button class="rb lbl" data-img="75">Large</button>
+  <button class="rb lbl" data-img="100">Full</button>
+  <span class="sep"></span>
+  <button class="rb" data-img="inline" title="In line with text"><i data-ic="align-left"></i></button>
+  <button class="rb" data-img="center" title="Center"><i data-ic="align-center"></i></button>
+  <button class="rb" data-img="wrapl" title="Wrap text, picture on the left"><i data-ic="arrow-left-to-line"></i></button>
+  <button class="rb" data-img="wrapr" title="Wrap text, picture on the right"><i data-ic="arrow-right-to-line"></i></button>
+  <span class="sep"></span>
+  <button class="rb" data-img="delete" title="Delete picture"><i data-ic="trash-2"></i></button>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+<div id="updCard" class="upd" role="status" aria-live="polite" hidden></div>
+<div id="printRoot"></div>
+<script>
+/*@@JS@@*/
+</script>
