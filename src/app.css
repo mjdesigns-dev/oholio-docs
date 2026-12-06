@@ -298,6 +298,7 @@ button { cursor: pointer; }
 .dc ul > ol, .dc ol > ul, .dc ul > ul, .dc ol > ol { margin: 2pt 0; }
 .dc li { margin: 0 0 2pt; }
 .dc li > p { margin: 0; }
+.dc li[data-gap] { list-style-type: none; }
 .dc li > ul, .dc li > ol { margin: 2pt 0 0; }
 .dc a { color: #3f4ff0; text-decoration: underline; }
 .pages.darkpage .dc a { color: #aab6ff; }

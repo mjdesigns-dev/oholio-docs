@@ -717,6 +717,8 @@ async function openFromDisk() {
 function cleanHTML(forExport) {
   const c = docEl.cloneNode(true);
   for (const el of c.querySelectorAll('[data-push]')) { el.style.marginTop = el.dataset.omt || ''; el.removeAttribute('data-push'); el.removeAttribute('data-omt'); if (!el.getAttribute('style')) el.removeAttribute('style'); }
+  // list items that only hold a deeper list (Word lets a list skip a level) show no bullet of their own
+  for (const li of c.querySelectorAll('li[data-gap]')) { li.removeAttribute('data-gap'); if (forExport) li.style.listStyleType = 'none'; }
   c.querySelectorAll('img.sel, .cmt.active').forEach(x => { x.classList.remove('sel', 'active'); if (!x.className) x.removeAttribute('class'); });
   if (forExport) {
     c.querySelectorAll('span.cmt').forEach(s => s.replaceWith(...s.childNodes));
@@ -794,12 +796,33 @@ function schedulePaginate() { if (!pagRAF) pagRAF = requestAnimationFrame(() => 
 function resetPushes() {
   for (const el of docEl.querySelectorAll('[data-push]')) { el.style.marginTop = el.dataset.omt || ''; el.removeAttribute('data-push'); el.removeAttribute('data-omt'); if (!el.getAttribute('style')) el.removeAttribute('style'); }
 }
+/* The pieces that move to the next page as a whole. A list item that has a deeper list inside it is split:
+   its own line(s) are one piece and every item of the deeper list is its own piece, so long outlines
+   (like ones made in Word) flow from page to page line by line instead of jumping as one big block. */
+const isList = el => el && (el.tagName === 'UL' || el.tagName === 'OL');
+function liOwnContent(li, until) {
+  for (const n of li.childNodes) {
+    if (n === until) return false;
+    if (n.nodeType === 3 ? n.data.replace(/[\s\u200b\ufeff]+/g, '') : n.nodeType === 1 && !isList(n)) return true;
+  }
+  return false;
+}
 function units() {
   const out = [];
-  const addList = list => { for (const c of list.children) { if (c.tagName === 'UL' || c.tagName === 'OL') addList(c); else out.push(c); } };
+  const addList = list => {
+    for (const c of list.children) {
+      if (isList(c)) { addList(c); continue; }
+      const sub = c.tagName === 'LI' ? [...c.children].find(isList) : null;
+      if (!sub) { if (c.hasAttribute('data-gap')) c.removeAttribute('data-gap'); out.push({ el: c }); continue; }
+      const own = liOwnContent(c, sub);
+      if (c.hasAttribute('data-gap') === own) c.toggleAttribute('data-gap', !own);
+      if (own) out.push({ el: c, until: sub });
+      for (const k of c.children) if (isList(k)) addList(k);
+    }
+  };
   for (const el of docEl.children) {
-    if ((el.tagName === 'UL' || el.tagName === 'OL') && el.children.length) { addList(el); continue; }
-    out.push(el);
+    if (isList(el) && el.children.length) { addList(el); continue; }
+    out.push({ el });
   }
   return out;
 }
@@ -824,6 +847,9 @@ function paginate() {
   const z = pr.width / W || 1, base = pr.top;
   const top = el => (el.getBoundingClientRect().top - base) / z;
   const bot = el => (el.getBoundingClientRect().bottom - base) / z;
+  const rng = document.createRange();
+  // bottom of a list item's own line(s), not counting the deeper list inside it
+  const headBot = u => { rng.setStart(u.el, 0); rng.setEndBefore(u.until); const r = rng.getBoundingClientRect(); return r.height ? (r.bottom - base) / z : top(u.el); };
   const avail = Hh - m.t - m.b;
   const pushTo = (el, target) => {
     if (!el.dataset.push) { el.dataset.omt = el.style.marginTop || ''; el.dataset.push = '1'; }
@@ -834,9 +860,10 @@ function paginate() {
     }
   };
   let forcePage = -1, lastBottom = m.t;
-  for (const el of units()) {
+  for (const u of units()) {
+    const el = u.el;
     if (el.classList.contains('pgbreak')) { forcePage = Math.max(0, Math.floor(top(el) / stride)); continue; }
-    const t = top(el), b = bot(el), h = b - t;
+    const t = top(el), b = u.until ? headBot(u) : bot(el), h = b - t;
     const pg = Math.max(0, Math.floor(t / stride));
     const cTop = pg * stride + m.t, cBot = pg * stride + Hh - m.b;
     let target = null;
@@ -2027,7 +2054,8 @@ function docxParts(root, imgSizes, contentPx) {
         else if (c.nodeType === 1 && /^(P|H[1-6]|DIV)$/.test(c.tagName)) { if (flat.length) flat.push(BRNODE); flat.push(...c.childNodes); }
         else flat.push(c);
       }
-      out += `<w:p>${pPr(li, { style: 'ListParagraph', num: { id, lvl } })}${inl({ childNodes: flat }, fmtFrom(li, ctx.f || {}))}</w:p>`;
+      const empty = subs.length && !flat.some(n => n.nodeType === 1 ? n !== BRNODE && n.tagName !== 'BR' : n.data.replace(/[\s\u200b\ufeff]+/g, ''));
+      if (!empty) out += `<w:p>${pPr(li, { style: 'ListParagraph', num: { id, lvl } })}${inl({ childNodes: flat }, fmtFrom(li, ctx.f || {}))}</w:p>`;
       for (const sub of subs) out += listXml(sub, Math.min(lvl + 1, 8), ctx);
     }
     return out;
