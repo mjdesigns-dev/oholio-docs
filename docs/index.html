@@ -4,34 +4,34 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Download Oholio Docs</title>
-<meta name="description" content="A simple word processor from Oholio, for Windows and Mac. Free.">
+<meta name="description" content="A free, simple word processor from Oholio: styles, lists, tables, pictures, Word files, and light and dark mode. For Windows and Mac.">
 <meta property="og:title" content="Download Oholio Docs">
-<meta property="og:description" content="A simple word processor from Oholio. Free for Windows and Mac.">
+<meta property="og:description" content="A simple word processor that works like Word. Free for Windows and Mac.">
 <meta property="og:image" content="https://mjdesigns-dev.github.io/oholio-docs/screenshot.jpg">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
 <style>
-:root{--bg:#F4F5F8;--card:#FFFFFF;--ink:#16171D;--mut:#646776;--line:rgba(22,23,29,.1);--acc:#5465FF;--acct:rgba(84,101,255,.1);--shot:rgba(22,24,40,.28)}
-@media (prefers-color-scheme:dark){:root{--bg:#0D0E12;--card:#17181E;--ink:#F3F4F8;--mut:#A3A6B4;--line:rgba(255,255,255,.09);--acc:#6D7CFF;--acct:rgba(109,124,255,.16);--shot:rgba(0,0,0,.6)}}
+:root{--bg:#F0F0F0;--card:#FAFAFA;--ink:#292F36;--mut:#686E76;--line:rgba(41,47,54,.12);--acc:#3C52FC;--acct:rgba(60,82,252,.1);--shot:rgba(41,47,54,.28)}
+@media (prefers-color-scheme:dark){:root{--bg:#1F2328;--card:#292F36;--ink:#F0F0F0;--mut:#A9AFB6;--line:rgba(240,240,240,.1);--acct:rgba(92,118,255,.18);--shot:rgba(0,0,0,.55)}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.6 'Plus Jakarta Sans',system-ui,-apple-system,'Segoe UI',sans-serif}
 a{color:inherit}
 .wrap{max-width:1120px;margin:0 auto;padding:0 24px}
 header{display:flex;align-items:center;gap:12px;padding:22px 0}
-header img{width:36px;height:36px}
+header img{width:34px;height:34px}
 header b{font-size:18px;font-weight:800;letter-spacing:-.01em}
 header b span{font-weight:500}
 header .by{margin-left:auto;color:var(--mut);font-size:14px;text-decoration:none}
 header .by:hover{color:var(--ink)}
-.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:56px;align-items:center;padding:40px 0 72px}
-.eyebrow{display:inline-block;font-size:13px;font-weight:700;color:var(--acc);background:var(--acct);padding:5px 10px;border-radius:8px;margin-bottom:18px}
-h1{font-size:clamp(34px,4.6vw,52px);line-height:1.08;letter-spacing:-.03em;font-weight:800;margin:0 0 18px}
-.lede{font-size:18px;color:var(--mut);margin:0 0 32px;max-width:28em}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:56px;align-items:center;padding:48px 0 72px}
+.eyebrow{display:inline-block;font-size:13px;font-weight:700;color:var(--acc);background:var(--acct);padding:5px 10px;margin-bottom:18px}
+h1{font-size:clamp(34px,4.6vw,54px);line-height:1.08;letter-spacing:-.03em;font-weight:800;margin:0 0 18px}
+.lede{font-size:18px;color:var(--mut);margin:0 0 32px;max-width:30em}
 .dl{display:flex;flex-wrap:wrap;gap:12px}
-.btn{display:inline-flex;align-items:center;gap:12px;padding:14px 22px;border-radius:12px;text-decoration:none;border:1px solid var(--line);background:var(--card);color:var(--ink);transition:transform .15s,box-shadow .15s}
+.btn{display:inline-flex;align-items:center;gap:12px;padding:14px 22px;text-decoration:none;border:1px solid var(--line);background:var(--card);color:var(--ink);transition:transform .15s,box-shadow .15s}
 .btn:hover{transform:translateY(-2px);box-shadow:0 10px 24px -12px var(--shot)}
 .btn svg{width:22px;height:22px;flex:none;fill:currentColor}
 .btn b{display:block;font-size:16px;font-weight:700;line-height:1.25}
@@ -39,24 +39,27 @@ h1{font-size:clamp(34px,4.6vw,52px);line-height:1.08;letter-spacing:-.03em;font-
 .btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}
 .ver{margin-top:16px;font-size:13.5px;color:var(--mut)}
 .ver a{color:var(--mut)}
-.mobile{display:none;margin-top:18px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-size:14.5px}
-.shot{width:100%;height:auto;display:block;border:1px solid var(--line);border-radius:14px;box-shadow:0 30px 60px -30px var(--shot)}
-section{padding:56px 0;border-top:1px solid var(--line)}
-h2{font-size:26px;letter-spacing:-.02em;margin:0 0 8px;font-weight:800}
-.sub{color:var(--mut);margin:0 0 28px}
+.mobile{display:none;margin-top:18px;padding:14px 16px;border:1px solid var(--line);background:var(--card);font-size:14.5px}
+.shot{width:100%;height:auto;display:block;border:1px solid var(--line);box-shadow:0 30px 60px -30px var(--shot)}
+section{padding:64px 0;border-top:1px solid var(--line)}
+h2{font-size:28px;letter-spacing:-.02em;margin:0 0 8px;font-weight:800}
+.sub{color:var(--mut);margin:0 0 32px}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:24px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:28px}
+.card{background:var(--card);border:1px solid var(--line);padding:28px}
 .card h3{display:flex;align-items:center;gap:10px;margin:0 0 16px;font-size:18px}
 .card h3 svg{width:20px;height:20px;fill:currentColor}
 ol{margin:0;padding-left:22px}
 li{margin:0 0 10px;padding-left:4px}
 li b{font-weight:700}
+.note{margin-top:16px;font-size:14px;color:var(--mut)}
 details{margin-top:16px;font-size:14px;color:var(--mut)}
 summary{cursor:pointer;font-weight:600;color:var(--ink)}
-code{font:600 13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--acct);padding:2px 6px;border-radius:5px;word-break:break-all}
-.upd{margin:24px 0 0;color:var(--mut);font-size:15px}
+code{font:600 13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--acct);padding:2px 6px;word-break:break-all}
+.three{display:grid;grid-template-columns:repeat(2,1fr);gap:28px 48px}
+.three h3{font-size:16px;margin:0 0 6px}
+.three p{margin:0;color:var(--mut);font-size:15px}
 footer{padding:32px 0 48px;color:var(--mut);font-size:14px;border-top:1px solid var(--line)}
-@media (max-width:860px){.hero{grid-template-columns:1fr;gap:36px;padding-top:20px}.cols{grid-template-columns:1fr}}
+@media (max-width:860px){.hero{grid-template-columns:1fr;gap:36px;padding-top:24px}.cols,.three{grid-template-columns:1fr}}
 @media (max-width:520px){.wrap{padding:0 16px}.btn{width:100%}}
 </style>
 </head>
@@ -71,8 +74,8 @@ footer{padding:32px 0 48px;color:var(--mut);font-size:14px;border-top:1px solid 
   <div class="hero">
     <div>
       <span class="eyebrow">Free for Windows and Mac</span>
-      <h1>A simple word processor.</h1>
-      <p class="lede">Write lessons, sermons and plans in a clean, familiar editor. Opens and saves Word files, with light and dark mode.</p>
+      <h1>Write lessons, sermons and plans.</h1>
+      <p class="lede">Oholio Docs is a simple word processor that works like Word. Write with styles, lists, tables and pictures, open and save Word files, and switch between light and dark mode.</p>
       <div class="dl" id="dl">
         <a class="btn primary" id="btn-win" href="https://github.com/mjdesigns-dev/oholio-docs/releases/latest/download/Oholio-Docs-Setup.exe">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.4 10.4 4.4v7.1H3zM11.4 4.2 21 3v8.5h-9.6zM3 12.5h7.4v7.1L3 18.6zM11.4 12.5H21V21l-9.6-1.3z"/></svg>
@@ -116,7 +119,15 @@ footer{padding:32px 0 48px;color:var(--mut);font-size:14px;border-top:1px solid 
         </details>
       </div>
     </div>
-    <p class="upd"><b>It keeps itself up to date.</b> When a new version is out, a notice appears at the bottom right. Click Update, watch the bar fill, and Oholio Docs reopens on the new version.</p>
+  </section>
+
+  <section>
+    <div class="three">
+      <div><h3>It keeps itself up to date</h3><p>When a new version is out, a notice appears at the bottom right. Click Update, watch the bar fill, and Oholio Docs reopens on the new version.</p></div>
+      <div><h3>Opens your Word files</h3><p>Open .docx files from Word, and save any document as a Word file when you need to share it or print it somewhere else.</p></div>
+      <div><h3>Lists start as you type</h3><p>Type 1., a., i. or - and a space at the start of a line and it becomes a numbered, lettered, roman numeral or bulleted list, like in Word.</p></div>
+      <div><h3>Works without internet</h3><p>Writing, saving and exporting all happen on your computer. Every document is saved as its own file, so they can be as long as you need.</p></div>
+    </div>
   </section>
 
   <footer>Oholio Docs is made by <a href="https://mjdesigns.media">MJ Designs</a>.</footer>
@@ -130,9 +141,8 @@ footer{padding:32px 0 48px;color:var(--mut);font-size:14px;border-top:1px solid 
   if(mobile)document.getElementById('mobile').style.display='block';
   fetch('https://api.github.com/repos/mjdesigns-dev/oholio-docs/releases/latest').then(function(r){return r.ok?r.json():null;}).then(function(j){
     if(!j||!j.tag_name)return;
-    var d=new Date(j.published_at),v=document.getElementById('ver'),a=document.createElement('a');
-    v.textContent='Version '+String(j.tag_name).replace(/^v/,'')+' · '+d.toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'})+' · ';
-    a.href='https://github.com/mjdesigns-dev/oholio-docs/releases';a.textContent='All versions';v.appendChild(a);
+    var d=new Date(j.published_at),v=document.getElementById('ver');
+    v.innerHTML='Version '+String(j.tag_name).replace(/^v/,'')+' · '+d.toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'})+' · <a href="https://github.com/mjdesigns-dev/oholio-docs/releases">All versions</a>';
   }).catch(function(){});
 })();
 </script>
