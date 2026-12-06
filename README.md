@@ -12,7 +12,15 @@ lists, tables, pictures, comments, find and replace, light and dark mode, and it
 - `python3 build.py` turns `src/` into `app/index.html`, the page the desktop app opens.
   `app/vendor/` holds the two libraries it uses for Word files (JSZip and Mammoth), so it works offline.
 - `main.js` and `preload.js` are the desktop shell (Electron): the window, menus, spelling suggestions,
-  documents saved as files in the app's library folder, and updates.
+  reading and writing documents, printing and PDFs, opening .docx files from Finder or File Explorer, and updates.
+
+## Documents are Word files
+
+Every document is a real `.docx` that you save wherever you like (New document asks for a name and a folder
+first). Word, Pages, Google Docs and LibreOffice open it like any Word file. Inside it, Oholio Docs also keeps its
+own exact copy of the document (`customXml/item1.xml`, which Word ignores), so reopening the file here brings back
+every detail. If the file was changed in another app since, Oholio Docs reads that app's version instead.
+The installers register Oholio Docs as an app that opens `.docx` files.
 - `docs/` is the download page (GitHub Pages, from the `docs` folder on `main`).
 
 ## Releasing a new version

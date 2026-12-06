@@ -278,7 +278,8 @@ function cardHTML(d) {
 }
 function rowHTML(d) {
   const when = esc(relTime(d.opened));
-  return `<div class="dt-row" role="row" tabindex="0" data-open="${esc(d.id)}"><span>${FILE_IC}</span><span class="dt-name"><b>${esc(d.title)}</b><span class="dt-path">${esc(d.loc)}<span class="dt-when-sm"> · ${when}</span></span></span><span class="dt-when">${when}</span><span class="row-acts"><button class="row-btn ${d.fav ? 'fav' : ''}" data-fav="${esc(d.id)}" title="${d.fav ? 'Remove from Favorites' : 'Add to Favorites'}" aria-label="${d.fav ? 'Remove from Favorites' : 'Add to Favorites'}">${ic('star')}</button><button class="row-btn" data-more="${esc(d.id)}" title="More options" aria-label="More options">${ic('ellipsis')}</button></span></div>`;
+  const loc = d.path ? folderLabel(d.path) : DESK ? 'Not saved to a file yet' : d.loc;
+  return `<div class="dt-row" role="row" tabindex="0" data-open="${esc(d.id)}"><span>${FILE_IC}</span><span class="dt-name"><b>${esc(d.title)}</b><span class="dt-path">${esc(loc)}<span class="dt-when-sm"> · ${when}</span></span></span><span class="dt-when">${when}</span><span class="row-acts"><button class="row-btn ${d.fav ? 'fav' : ''}" data-fav="${esc(d.id)}" title="${d.fav ? 'Remove from Favorites' : 'Add to Favorites'}" aria-label="${d.fav ? 'Remove from Favorites' : 'Add to Favorites'}">${ic('star')}</button><button class="row-btn" data-more="${esc(d.id)}" title="More options" aria-label="More options">${ic('ellipsis')}</button></span></div>`;
 }
 function renderHome() {
   $$('.rail-btn[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === H.view));
@@ -307,7 +308,7 @@ function renderHome() {
 }
 function showHome() {
   root.classList.remove('editing');
-  if (E.id) { saveNow(); stopRead(); closeFind(); hideImgPop(); }
+  leaveDoc();
   E.id = null; E.meta = null; E.body = null;
   editorEl.hidden = true; homeEl.hidden = false;
   document.title = 'Oholio Docs';
@@ -315,37 +316,70 @@ function showHome() {
 }
 function toggleFav(id) { const d = index.find(x => x.id === id); if (!d) return; d.fav = !d.fav; saveIndex(); renderHome(); toast(d.fav ? 'Added to Favorites' : 'Removed from Favorites'); }
 function nextUntitled() { let n = 1; const names = new Set(index.map(d => d.title)); while (names.has('Document' + n)) n++; return 'Document' + n; }
-function newDoc() { const id = createDoc(nextUntitled(), '<p><br></p>', 'Oholio Docs'); openDoc(id); }
+/* New document: in the desktop app you name it and pick its folder first (it's a Word file from the start) */
+async function newDoc() {
+  if (!DESK) {
+    openModal(`<h3>New document</h3><p class="sub">Give your document a name.</p><div class="field"><label for="ndName">Name</label><input id="ndName" value="${esc(nextUntitled())}" maxlength="140"></div><div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">Create</button></div>`, {
+      ok: box => { const v = box.querySelector('#ndName').value.trim(); if (!v) return false; setTimeout(() => openDoc(createDoc(v, '<p><br></p>', 'Oholio Docs')), 0); },
+    });
+    return;
+  }
+  const p = await askSavePath(nextUntitled(), 'docx', 'New document');
+  if (!p) return;
+  index = index.filter(d => !(d.path && samePath(d.path, p)));
+  const id = createDoc(stripExt(baseName(p)), '<p><br></p>', '');
+  const meta = index.find(d => d.id === id); meta.path = p; saveIndex();
+  openDoc(id);
+  FILEQ.rev++;
+  if (await writeCurrentFile()) toast('Created ' + baseName(p));
+}
+async function renameEntry(d, v) {
+  v = String(v || '').trim(); if (!v || v === d.title) return false;
+  if (DESK && d.path) {
+    const r = await DESK.renameFile(d.path, safeName(v) + '.docx');
+    if (!r || !r.ok) { toast(r && r.error === 'exists' ? `There’s already a file called “${safeName(v)}.docx” in that folder.` : 'Couldn’t rename the file. ' + (r && r.error || ''), 4500); return false; }
+    d.path = r.path; v = stripExt(baseName(r.path));
+  }
+  d.title = v; d.updated = Date.now(); saveIndex();
+  if (E.id === d.id) { $('#docTitle').value = v; document.title = v + ' · Oholio Docs'; } else renderHome();
+  return true;
+}
 function renameDoc(id) {
   const d = index.find(x => x.id === id); if (!d) return;
-  openModal(`<h3>Rename</h3><div class="field"><label for="rnIn">Document name</label><input id="rnIn" value="${esc(d.title)}" maxlength="140"></div><div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">Rename</button></div>`, {
-    ok: box => { const v = box.querySelector('#rnIn').value.trim(); if (!v) return false; d.title = v; d.updated = Date.now(); saveIndex(); if (E.id === id) { $('#docTitle').value = v; document.title = v + ' · Oholio Docs'; } else renderHome(); }
+  openModal(`<h3>Rename</h3>${d.path ? '<p class="sub">This renames the file in its folder too.</p>' : ''}<div class="field"><label for="rnIn">Document name</label><input id="rnIn" value="${esc(d.title)}" maxlength="140"></div><div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">Rename</button></div>`, {
+    ok: box => { const v = box.querySelector('#rnIn').value.trim(); if (!v) return false; renameEntry(d, v); }
   });
 }
-function duplicateDoc(id) {
+async function duplicateDoc(id) {
   const d = index.find(x => x.id === id); if (!d) return;
+  if (E.id === id) saveNow();
   const b = getBody(id);
-  const nid = createDoc('Copy of ' + d.title, b.html, d.loc, JSON.parse(JSON.stringify({ ink: b.ink, comments: b.comments, settings: b.settings })));
-  if (!E.id) renderHome();
+  let p = '';
+  if (DESK) { p = await askSavePath('Copy of ' + d.title, 'docx', 'Make a copy'); if (!p) return; index = index.filter(x => !(x.path && samePath(x.path, p))); }
+  const nid = createDoc(p ? stripExt(baseName(p)) : 'Copy of ' + d.title, b.html, d.loc, JSON.parse(JSON.stringify({ ink: b.ink, comments: b.comments, settings: b.settings })));
+  if (p) { index.find(x => x.id === nid).path = p; saveIndex(); openDoc(nid); FILEQ.rev++; await writeCurrentFile(); toast('Opened the copy'); }
+  else if (!E.id) renderHome();
   return nid;
 }
 function deleteDoc(id) {
   const d = index.find(x => x.id === id); if (!d) return;
-  confirmModal('Delete this document?', `“${d.title}” will be removed from Oholio Docs. This can’t be undone.`, 'Delete', () => {
+  const onDisk = DESK && d.path;
+  confirmModal(onDisk ? 'Remove from your documents?' : 'Delete this document?', onDisk ? `“${d.title}” comes off this list. The Word file stays in its folder, so you can open it again any time.` : `“${d.title}” will be removed from Oholio Docs. This can’t be undone.`, onDisk ? 'Remove' : 'Delete', () => {
     index = index.filter(x => x.id !== id); bodies.delete(id); sdel(kDoc(id)); saveIndex();
     if (E.id === id) { E.id = null; showHome(); } else renderHome();
-    toast('Document deleted');
+    toast(onDisk ? 'Removed from your documents' : 'Document deleted');
   });
 }
 function rowMenu(anchor, id) {
   const d = index.find(x => x.id === id); if (!d) return;
   openMenu(anchor, [
-    { label: 'Open', icon: 'file-text', act: () => openDoc(id) },
+    { label: 'Open', icon: 'file-text', act: () => openEntry(id) },
     { label: 'Rename', icon: 'pencil', act: () => renameDoc(id) },
     { label: 'Make a copy', icon: 'copy', act: () => duplicateDoc(id) },
+    ...(DESK && d.path ? [{ label: DESK.platform === 'darwin' ? 'Show in Finder' : 'Show in File Explorer', icon: 'folder-open', act: () => DESK.reveal(d.path) }] : []),
     { label: d.fav ? 'Remove from Favorites' : 'Add to Favorites', icon: 'star', act: () => toggleFav(id) },
     { sep: true },
-    { label: 'Delete', icon: 'trash-2', danger: true, act: () => deleteDoc(id) },
+    { label: DESK && d.path ? 'Remove from list' : 'Delete', icon: 'trash-2', danger: true, act: () => deleteDoc(id) },
   ], { alignRight: true });
 }
 $('#homeSearch').addEventListener('input', e => { H.q = e.target.value.trim(); H.showAll = false; renderHome(); });
@@ -354,8 +388,8 @@ $('#stripPrev').addEventListener('click', () => $('#strip').scrollBy({ left: -$(
 $('#stripNext').addEventListener('click', () => $('#strip').scrollBy({ left: $('#strip').clientWidth * 0.8, behavior: 'smooth' }));
 $('#sortBtn').addEventListener('click', () => { prefs.sort = prefs.sort === 'asc' ? 'desc' : 'asc'; savePrefs(); renderHome(); });
 $('#moreDocs').addEventListener('click', () => { H.showAll = true; renderHome(); });
-$('#strip').addEventListener('keydown', e => { const c = e.target.closest('.card'); if (c && e.target === c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDoc(c.dataset.open); } });
-$('#docRows').addEventListener('keydown', e => { const r = e.target.closest('.dt-row'); if (r && e.target === r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDoc(r.dataset.open); } });
+$('#strip').addEventListener('keydown', e => { const c = e.target.closest('.card'); if (c && e.target === c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openEntry(c.dataset.open); } });
+$('#docRows').addEventListener('keydown', e => { const r = e.target.closest('.dt-row'); if (r && e.target === r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openEntry(r.dataset.open); } });
 homeEl.addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); homeEl.classList.add('dropping'); } });
 homeEl.addEventListener('dragleave', e => { if (e.target === homeEl || !homeEl.contains(e.relatedTarget)) homeEl.classList.remove('dropping'); });
 homeEl.addEventListener('drop', e => { e.preventDefault(); homeEl.classList.remove('dropping'); const f = [...(e.dataTransfer?.files || [])]; if (f.length) importFiles(f); });
@@ -439,7 +473,9 @@ function wrapRange(range, make) {
 function openDoc(id) {
   const meta = index.find(d => d.id === id); if (!meta) return;
   closeMenu();
+  if (E.id && E.id !== id) leaveDoc();
   E.id = id; E.meta = meta; E.body = getBody(id);
+  FILEQ.rev = 0; FILEQ.savedRev = 0; clearTimeout(FILEQ.timer);
   meta.opened = Date.now(); saveIndex();
   homeEl.hidden = true; editorEl.hidden = false; root.classList.add('editing');
   $('#docTitle').value = meta.title; document.title = meta.title + ' · Oholio Docs';
@@ -449,7 +485,7 @@ function openDoc(id) {
   setViewMode('print', true);
   renderInk(); renderComments(); renderNav();
   hist.reset();
-  setSaveState('saved');
+  setSaveState(DESK ? deskState() : 'saved');
   autoZoom(); paginate();
   canvasEl.scrollTop = 0;
   const first = docEl.querySelector('p,h1,h2,h3,li,td') || docEl.firstElementChild;
@@ -460,11 +496,17 @@ function openDoc(id) {
 let saveTimer = null;
 function setSaveState(s) {
   const el = $('#saveState');
-  el.classList.toggle('unsaved', s === 'unsaved');
-  el.innerHTML = s === 'saved' ? `${ic('circle-check')}<span>Saved</span>` : s === 'saving' ? '<span>Saving…</span>' : `${ic('info')}<span>Not saved</span>`;
+  el.classList.toggle('unsaved', s === 'unsaved' || s === 'nofile' || s === 'error');
+  el.innerHTML = s === 'saved' ? `${ic('circle-check')}<span>Saved</span>`
+    : s === 'saving' ? '<span>Saving…</span>'
+    : s === 'nofile' ? `<button class="save-link" data-cmd="save" title="Pick a name and folder for this document">${ic('info')}<span>Not saved to a file · Save…</span></button>`
+    : s === 'error' ? `<button class="save-link" data-cmd="save">${ic('info')}<span>Couldn’t save · Try again</span></button>`
+    : `${ic('info')}<span>Not saved</span>`;
 }
+function deskState() { if (!E.meta || !E.meta.path) return 'nofile'; if (FILEQ.rev === FILEQ.savedRev) return 'saved'; return prefs.autosave ? 'saving' : 'unsaved'; }
 function scheduleSave() {
   if (!E.id) return;
+  if (DESK) { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700); markFileDirty(); return; }
   if (!prefs.autosave) { setSaveState('unsaved'); return; }
   setSaveState('saving'); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700);
 }
@@ -475,7 +517,193 @@ function saveNow(now) {
   E.meta.text = (docEl.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 4000);
   flushNow = now === true;
   try { saveBody(E.id); saveIndex(); } finally { flushNow = false; }
-  setSaveState('saved');
+  setSaveState(DESK ? deskState() : 'saved');
+}
+function leaveDoc() {
+  if (!E.id) return;
+  saveNow();
+  if (DESK && E.meta.path && FILEQ.rev !== FILEQ.savedRev) queueWrite(snapshot());
+  clearTimeout(FILEQ.timer);
+  stopRead(); closeFind(); hideImgPop();
+}
+
+/* ---------- Word files on disk (desktop app) ----------
+   Every document is a real .docx. Oholio Docs also tucks its own exact copy of the document inside the
+   file, so reopening it here brings back every detail. If the file was changed in Word since, Oholio Docs
+   reads Word's version instead. */
+const FILEQ = { chain: Promise.resolve(), rev: 0, savedRev: 0, timer: null };
+const baseName = p => String(p || '').split(/[\\/]/).pop();
+const stripExt = n => String(n).replace(/\.[^.]+$/, '');
+const dirOf = p => String(p).replace(/[\\/][^\\/]*$/, '');
+const samePath = (a, b) => (DESK && DESK.platform === 'linux') ? a === b : String(a).toLowerCase() === String(b).toLowerCase();
+function joinPath(dir, name) { if (!dir) return name; const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/'; return dir.replace(/[\\/]+$/, '') + sep + name; }
+function folderLabel(p) {
+  let dir = dirOf(String(p).replace(/\\/g, '/'));
+  const home = DESK && DESK.home ? DESK.home.replace(/\\/g, '/') : '';
+  if (home && dir.toLowerCase().startsWith(home.toLowerCase())) dir = dir.slice(home.length);
+  dir = dir.replace(/^\/Library\/Mobile Documents\/com~apple~CloudDocs/i, '/iCloud Drive');
+  return dir.split('/').filter(Boolean).join(' › ') || 'Home folder';
+}
+async function askSavePath(name, ext, purpose) {
+  const filters = { docx: [{ name: 'Word Document', extensions: ['docx'] }], pdf: [{ name: 'PDF', extensions: ['pdf'] }], png: [{ name: 'PNG Picture', extensions: ['png'] }], html: [{ name: 'Web Page', extensions: ['html'] }], txt: [{ name: 'Plain Text', extensions: ['txt'] }] }[ext];
+  const startDir = (E.meta && E.meta.path && dirOf(E.meta.path)) || prefs.lastDir || DESK.documents || '';
+  let p = await DESK.saveDialog({ title: purpose || 'Save', defaultPath: joinPath(startDir, safeName(name) + '.' + ext), filters, buttonLabel: purpose === 'New document' ? 'Create' : 'Save' });
+  if (!p) return null;
+  if (!new RegExp('\\.' + ext + '$', 'i').test(p)) p += '.' + ext;
+  prefs.lastDir = dirOf(p); savePrefs();
+  return p;
+}
+function markFileDirty() {
+  if (!DESK || !E.id) return;
+  FILEQ.rev++;
+  if (E.meta.path && prefs.autosave) { clearTimeout(FILEQ.timer); FILEQ.timer = setTimeout(() => writeCurrentFile(), 1200); }
+}
+function snapshot() {
+  const s = E.body.settings, [W, Hh] = pageDims(s), m = marginsOf(s);
+  return {
+    id: E.id, path: E.meta.path, title: E.meta.title, rev: FILEQ.rev, W, Hh, m, s: JSON.parse(JSON.stringify(s)),
+    exportHtml: cleanHTML(true),
+    sizes: [...docEl.querySelectorAll('img')].map(l => [l.offsetWidth || l.naturalWidth || 300, l.offsetHeight || l.naturalHeight || 200]),
+    payload: { v: 1, html: cleanHTML(), ink: E.body.ink, comments: E.body.comments, settings: s },
+  };
+}
+function writeCurrentFile() {
+  clearTimeout(FILEQ.timer);
+  if (!DESK || !E.id || !E.meta.path) return Promise.resolve(false);
+  saveNow();
+  return queueWrite(snapshot());
+}
+function queueWrite(snap) {
+  const job = FILEQ.chain.then(async () => {
+    if (E.id === snap.id) setSaveState('saving');
+    try {
+      const blob = await buildDocx(snap);
+      const r = await DESK.writeFile(snap.path, new Uint8Array(await blob.arrayBuffer()));
+      if (!r || !r.ok) throw new Error(r && r.error || 'Something went wrong.');
+      if (E.id === snap.id) { if (FILEQ.rev === snap.rev) FILEQ.savedRev = snap.rev; setSaveState(deskState()); }
+      return true;
+    } catch (err) {
+      if (E.id === snap.id) setSaveState('error');
+      toast(`Couldn’t save “${snap.title}”. ${err && err.message || err}`, 6000);
+      return false;
+    }
+  });
+  FILEQ.chain = job.catch(() => false);
+  return job;
+}
+async function flushFile() {
+  if (DESK && E.id && E.meta.path && FILEQ.rev !== FILEQ.savedRev) await writeCurrentFile();
+  await FILEQ.chain;
+}
+/* Save: the first time, pick a name and folder; after that it saves to the same Word file */
+async function saveCommand() {
+  if (!E.id) return;
+  saveNow(true);
+  if (!DESK) { toast('Saved'); return; }
+  if (!E.meta.path) { await saveAsWord(); return; }
+  FILEQ.rev++;
+  if (await writeCurrentFile()) toast('Saved');
+}
+async function saveAsWord() {
+  const p = await askSavePath(E.meta.title || 'Document', 'docx', 'Save As');
+  if (!p) return false;
+  index = index.filter(d => d.id === E.id || !(d.path && samePath(d.path, p)));
+  E.meta.path = p; E.meta.title = stripExt(baseName(p));
+  $('#docTitle').value = E.meta.title; document.title = E.meta.title + ' · Oholio Docs';
+  saveIndex(); FILEQ.rev++;
+  const ok = await writeCurrentFile();
+  if (ok) toast('Saved as ' + baseName(p));
+  return ok;
+}
+async function sha256hex(str) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+const toAB = d => d instanceof ArrayBuffer ? d : d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength);
+function settingsFromDocx(xml) {
+  const st = defSettings();
+  const sz = xml.match(/<w:pgSz\b[^>]*>/), mar = xml.match(/<w:pgMar\b[^>]*>/);
+  const at = (tag, a) => { const m = tag && tag[0].match(new RegExp('w:' + a + '="(\\d+)"')); return m ? +m[1] / 15 : null; };
+  if (sz) {
+    let w = at(sz, 'w'), h = at(sz, 'h');
+    if (w && h) {
+      const land = /w:orient="landscape"/.test(sz[0]) || w > h;
+      if (land) [w, h] = [h, w];
+      const known = Object.entries(SIZES).find(([, v]) => Math.abs(v[0] - w) < 3 && Math.abs(v[1] - h) < 3);
+      if (known) st.size = known[0]; else { st.size = 'custom'; st.custom = { w: Math.round(w), h: Math.round(h) }; }
+      st.orient = land ? 'landscape' : 'portrait';
+    }
+  }
+  if (mar) {
+    const t = at(mar, 'top'), b = at(mar, 'bottom'), l = at(mar, 'left') ?? at(mar, 'start'), r = at(mar, 'right') ?? at(mar, 'end');
+    if ([t, b, l, r].every(v => v != null)) { const k = Object.entries(MARGINS).find(([, v]) => Math.abs(v.t - t) < 2 && Math.abs(v.b - b) < 2 && Math.abs(v.l - l) < 2 && Math.abs(v.r - r) < 2); st.margins = k ? k[0] : { t, b, l, r }; }
+  }
+  return st;
+}
+function validSettings(st = {}) {
+  const okM = st.margins && typeof st.margins === 'object' ? { t: +st.margins.t || 96, b: +st.margins.b || 96, l: +st.margins.l || 96, r: +st.margins.r || 96 } : (MARGINS[st.margins] ? st.margins : 'normal');
+  return { size: SIZES[st.size] || st.size === 'custom' ? st.size : 'letter', custom: st.custom && +st.custom.w > 0 && +st.custom.h > 0 ? { w: clamp(+st.custom.w, 96, 2112), h: clamp(+st.custom.h, 96, 2112) } : undefined, orient: st.orient === 'landscape' ? 'landscape' : 'portrait', margins: okM, header: String(st.header || ''), footer: String(st.footer || ''), pageNum: ['none', 'left', 'center', 'right', 'top-right'].includes(st.pageNum) ? st.pageNum : 'none', pageNumFmt: ['page', 'num', 'of'].includes(st.pageNumFmt) ? st.pageNumFmt : 'page', diffFirst: !!st.diffFirst };
+}
+const validComments = arr => (Array.isArray(arr) ? arr : []).filter(c => c && /^[a-z0-9]+$/i.test(c.id)).map(c => ({ id: c.id, text: String(c.text || ''), author: String(c.author || 'Micah Still'), ts: +c.ts || Date.now(), resolved: !!c.resolved }));
+const MAMMOTH_STYLES = ["p[style-name='Title'] => p.title:fresh", "p[style-name='Subtitle'] => p.subtitle:fresh", "p[style-name='Quote'] => p.quote:fresh", "p[style-name='Intense Quote'] => p.quote:fresh", "p[style-name='No Spacing'] => p.nospace:fresh"];
+/* Read a .docx: Oholio's own copy inside it when the file hasn't been changed in Word, otherwise Word's content */
+async function docxToDoc(buf) {
+  const JSZip = await loadJSZip();
+  const zip = await JSZip.loadAsync(buf.slice(0));
+  const main = zip.file('word/document.xml');
+  if (!main) throw new Error('not a Word document');
+  const docXml = await main.async('string');
+  for (const name of Object.keys(zip.files).filter(n => /^customXml\/item\d+\.xml$/i.test(n))) {
+    const x = await zip.file(name).async('string');
+    if (!x.includes('urn:mjdesigns:oholio-docs')) continue;
+    const el = new DOMParser().parseFromString(x, 'application/xml').documentElement;
+    if (!el || el.getAttribute('hash') !== await sha256hex(docXml)) break;
+    let j; try { j = JSON.parse(el.textContent); } catch (e) { break; }
+    let html = String(j.html || '');
+    for (const ref of new Set(html.match(/oholio-media:[\w.-]+/g) || [])) {
+      const nm = ref.slice(13), f = zip.file('word/media/' + nm); if (!f) continue;
+      const ext = nm.split('.').pop().toLowerCase();
+      html = html.split(ref).join(`data:image/${ext === 'jpg' ? 'jpeg' : ext};base64,` + await f.async('base64'));
+    }
+    return { html: sanitize(html, true) || '<p><br></p>', ink: validInk(j.ink), comments: validComments(j.comments), settings: validSettings(j.settings || {}), exact: true };
+  }
+  const m = await loadMammoth();
+  const res = await m.convertToHtml({ arrayBuffer: buf.slice(0) }, { styleMap: MAMMOTH_STYLES });
+  return { html: sanitize(res.value) || '<p><br></p>', ink: [], comments: [], settings: settingsFromDocx(docXml), exact: false };
+}
+async function openPath(p) {
+  if (!DESK) return null;
+  if (E.id && E.meta.path && samePath(E.meta.path, p)) return E.id;
+  const r = await DESK.readFile(p);
+  if (!r || !r.ok) { toast(r && r.error === 'missing' ? `Couldn’t find “${baseName(p)}”. It may have been moved or deleted.` : `Couldn’t open “${baseName(p)}”. ${r && r.error || ''}`, 5000); return null; }
+  let d;
+  try { d = await docxToDoc(toAB(r.data)); } catch (err) { toast(`“${baseName(p)}” couldn’t be opened as a Word document.`, 5000); return null; }
+  let meta = index.find(x => x.path && samePath(x.path, p));
+  if (!meta) { const id = createDoc(stripExt(baseName(p)), d.html, '', { ink: d.ink, comments: d.comments, settings: d.settings }); meta = index.find(x => x.id === id); meta.path = p; }
+  else { bodies.set(meta.id, { html: d.html, ink: d.ink, comments: d.comments, settings: Object.assign(defSettings(), d.settings) }); meta.title = stripExt(baseName(p)); meta.text = htmlText(d.html).slice(0, 4000); saveBody(meta.id); }
+  saveIndex();
+  return meta.id;
+}
+async function openEntry(id) {
+  const meta = index.find(d => d.id === id); if (!meta) return;
+  if (DESK && meta.path) {
+    if (await DESK.fileExists(meta.path)) { const nid = await openPath(meta.path); if (nid) { openDoc(nid); return; } }
+    else { toast(`“${meta.title}” isn’t where it was saved. It may have been moved or deleted. This is the last copy Oholio Docs kept, so click Save to pick a new place.`, 7000); meta.path = ''; saveIndex(); }
+  }
+  openDoc(id);
+}
+async function openFromDisk() {
+  if (!DESK) { $('#fileOpen').click(); return; }
+  const paths = await DESK.openDialog({ defaultPath: prefs.lastDir || DESK.documents });
+  if (!paths || !paths.length) return;
+  prefs.lastDir = dirOf(paths[0]); savePrefs();
+  let last = null;
+  for (const p of paths) {
+    if (/\.docx$/i.test(p)) { const id = await openPath(p); if (id) last = id; continue; }
+    const r = await DESK.readFile(p);
+    if (r && r.ok) { const id = await importFile(new File([r.data], baseName(p))); if (id) last = id; }
+  }
+  if (last) openDoc(last);
 }
 function cleanHTML(forExport) {
   const c = docEl.cloneNode(true);
@@ -1597,9 +1825,8 @@ async function importFile(file) {
   try {
     if (ext === 'docx') {
       toast('Opening ' + file.name + '…', 6000);
-      const m = await loadMammoth();
-      const res = await m.convertToHtml({ arrayBuffer: await file.arrayBuffer() }, { styleMap: ["p[style-name='Title'] => p.title:fresh", "p[style-name='Subtitle'] => p.subtitle:fresh", "p[style-name='Quote'] => p.quote:fresh", "p[style-name='Intense Quote'] => p.quote:fresh", "p[style-name='No Spacing'] => p.nospace:fresh"] });
-      html = sanitize(res.value);
+      const d = await docxToDoc(await file.arrayBuffer());
+      html = d.html; extra = { ink: d.ink, comments: d.comments, settings: d.settings };
     } else if (ext === 'html' || ext === 'htm') {
       const d = new DOMParser().parseFromString(await file.text(), 'text/html'); html = sanitize(d.body ? d.body.innerHTML : '');
     } else if (ext === 'md' || ext === 'markdown') html = mdToHtml(await file.text());
@@ -1607,9 +1834,7 @@ async function importFile(file) {
     else if (ext === 'ohdoc') {
       const j = JSON.parse(await file.text());
       html = sanitize(String(j.html || ''), true);
-      const st = j.settings || {}; const okM = st.margins && typeof st.margins === 'object' ? { t: +st.margins.t || 96, b: +st.margins.b || 96, l: +st.margins.l || 96, r: +st.margins.r || 96 } : (MARGINS[st.margins] ? st.margins : 'normal');
-      extra = { ink: validInk(j.ink), comments: (Array.isArray(j.comments) ? j.comments : []).filter(c => c && /^[a-z0-9]+$/i.test(c.id)).map(c => ({ id: c.id, text: String(c.text || ''), author: String(c.author || 'Micah Still'), ts: +c.ts || Date.now(), resolved: !!c.resolved })),
-        settings: { size: SIZES[st.size] || st.size === 'custom' ? st.size : 'letter', custom: st.custom && +st.custom.w > 0 && +st.custom.h > 0 ? { w: clamp(+st.custom.w, 96, 2112), h: clamp(+st.custom.h, 96, 2112) } : undefined, orient: st.orient === 'landscape' ? 'landscape' : 'portrait', margins: okM, header: String(st.header || ''), footer: String(st.footer || ''), pageNum: ['none', 'left', 'center', 'right', 'top-right'].includes(st.pageNum) ? st.pageNum : 'none', pageNumFmt: ['page', 'num', 'of'].includes(st.pageNumFmt) ? st.pageNumFmt : 'page', diffFirst: !!st.diffFirst } };
+      extra = { ink: validInk(j.ink), comments: validComments(j.comments), settings: validSettings(j.settings || {}) };
       if (j.title) loc = 'Opened from ' + file.name;
     } else if (ext === 'doc') { toast('Old .doc files can’t be opened yet. Save it as .docx in Word first.', 4500); return null; }
     else { toast('Oholio Docs opens .docx, .html, .txt, .md and .ohdoc files', 4000); return null; }
@@ -1623,6 +1848,14 @@ const safeName = t => (String(t).replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\
 let downloadsNS = null;
 (async () => { try { if (window.claude && typeof window.claude.use === 'function') downloadsNS = await window.claude.use('downloads'); } catch (e) { downloadsNS = null; } })();
 async function download(name, mime, data) {
+  if (DESK) {
+    const ext = (name.split('.').pop() || 'txt').toLowerCase();
+    const p = await askSavePath(stripExt(name), ext, 'Save As'); if (!p) return;
+    const bytes = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : new TextEncoder().encode(String(data));
+    const r = await DESK.writeFile(p, bytes);
+    toast(r && r.ok ? 'Saved ' + baseName(p) : 'Couldn’t save the file. ' + (r && r.error || ''), 5000);
+    return;
+  }
   if (downloadsNS) {
     try { await downloadsNS.save({ filename: name, data: data instanceof Blob ? data : new Blob([data], { type: mime }) }); toast('Saved ' + name); }
     catch (e) { const c = e && e.code; if (c === 'declined') return; toast(c === 'rate_limited' ? 'One moment, then try again' : c === 'rejected_extension' ? 'That file type can’t be saved here' : 'Couldn’t save the file', 3500); }
@@ -1706,11 +1939,17 @@ function docxParts(root, imgSizes, contentPx) {
   };
   const textRuns = (text, f) => { if (!text) return ''; const pr = rPr(f); return text.replace(/​/g, '').split(/(\t|\n)/).map(p => p === '\t' ? `<w:r>${pr}<w:tab/></w:r>` : p === '\n' ? `<w:r>${pr}<w:br/></w:r>` : p ? `<w:r>${pr}<w:t xml:space="preserve">${XE(p)}</w:t></w:r>` : '').join(''); };
   const trailingBr = c => { let n = c.nextSibling; while (n && n.nodeType === 3 && !n.data) n = n.nextSibling; return !n; };
+  const mediaBySrc = new Map();
   const imageRun = img => {
-    const m = (img.getAttribute('src') || '').match(/^data:image\/(png|jpe?g|gif);base64,(.+)$/i); if (!m) return '';
-    const ext = m[1].toLowerCase().replace('jpeg', 'jpg'), name = `image${media.length + 1}.${ext}`;
-    media.push({ name, b64: m[2] });
-    const id = addRel('image', 'media/' + name);
+    const src = img.getAttribute('src') || '';
+    const m = src.match(/^data:image\/(png|jpe?g|gif);base64,(.+)$/i); if (!m) return '';
+    let known = mediaBySrc.get(src);
+    if (!known) {
+      const ext = m[1].toLowerCase().replace('jpeg', 'jpg'), nm = `image${media.length + 1}.${ext}`;
+      media.push({ name: nm, b64: m[2], src });
+      known = { name: nm, id: addRel('image', 'media/' + nm) }; mediaBySrc.set(src, known);
+    }
+    const { name, id } = known;
     let [w, h] = imgSizes.get(img) || [300, 200]; if (w > contentPx) { h = h * contentPx / w; w = contentPx; }
     const cx = Math.round(w * 9525), cy = Math.round(h * 9525), n = ++docPr;
     return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="Picture ${n}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${n}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
@@ -1840,12 +2079,15 @@ function docxParts(root, imgSizes, contentPx) {
   const numbering = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering ${W_NS}>${absKeys.map(absXml).join('')}${nums.map(n => `<w:num w:numId="${n.id}"><w:abstractNumId w:val="${n.abs}"/>${n.ordered ? `<w:lvlOverride w:ilvl="${n.lvl}"><w:startOverride w:val="${n.start}"/></w:lvlOverride>` : ''}</w:num>`).join('')}</w:numbering>`;
   return { body, rels, media, numbering, textRuns };
 }
-async function buildDocx(title, W, Hh, m, s) {
+async function buildDocx(snap) {
   const JSZip = await loadJSZip();
-  const t = document.createElement('template'); t.innerHTML = cleanHTML(true);
-  const live = [...docEl.querySelectorAll('img')], sizes = new Map();
-  [...t.content.querySelectorAll('img')].forEach((img, i) => { const l = live[i]; if (l) sizes.set(img, [l.offsetWidth || l.naturalWidth || 300, l.offsetHeight || l.naturalHeight || 200]); });
+  const { title, W, Hh, m, s } = snap;
+  const t = document.createElement('template'); t.innerHTML = snap.exportHtml;
+  const sizes = new Map();
+  [...t.content.querySelectorAll('img')].forEach((img, i) => { if (snap.sizes[i]) sizes.set(img, snap.sizes[i]); });
   const P = docxParts(t.content, sizes, W - m.l - m.r);
+  // no folder entries in the zip: some cloud services (like OneDrive) can't open files that have them
+  const zfile = (name, data, o) => zip.file(name, data, { createFolders: false, ...o });
   const tw = v => Math.round(v * 15);
   const fld = instr => `<w:fldSimple w:instr=" ${instr} "><w:r><w:rPr><w:color w:val="5D6070"/><w:sz w:val="20"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>`;
   const small = { sz: 10, color: '5D6070' };
@@ -1858,22 +2100,34 @@ async function buildDocx(title, W, Hh, m, s) {
   if (/^(left|center|right)$/.test(s.pageNum)) ftr += hp(numRuns, s.pageNum === 'left' ? '' : s.pageNum);
   const zip = new JSZip();
   const exts = new Set(P.media.map(x => x.name.split('.').pop()));
-  zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${exts.has('png') ? '<Default Extension="png" ContentType="image/png"/>' : ''}${exts.has('jpg') ? '<Default Extension="jpg" ContentType="image/jpeg"/>' : ''}${exts.has('gif') ? '<Default Extension="gif" ContentType="image/gif"/>' : ''}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>${hdr ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}${ftr ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : ''}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`);
-  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>');
-  zip.file('docProps/core.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${XE(title)}</dc:title></cp:coreProperties>`);
+  zfile('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${snap.payload ? '<Override PartName="/customXml/itemProps1.xml" ContentType="application/vnd.openxmlformats-officedocument.customXmlProperties+xml"/>' : ''}${exts.has('png') ? '<Default Extension="png" ContentType="image/png"/>' : ''}${exts.has('jpg') ? '<Default Extension="jpg" ContentType="image/jpeg"/>' : ''}${exts.has('gif') ? '<Default Extension="gif" ContentType="image/gif"/>' : ''}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>${hdr ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}${ftr ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : ''}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`);
+  zfile('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>');
+  zfile('docProps/core.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${XE(title)}</dc:title></cp:coreProperties>`);
   let docRels = `<Relationship Id="rId1" Type="${REL}styles" Target="styles.xml"/><Relationship Id="rId2" Type="${REL}numbering" Target="numbering.xml"/>`;
   if (hdr) docRels += `<Relationship Id="rId3" Type="${REL}header" Target="header1.xml"/>`;
   if (ftr) docRels += `<Relationship Id="rId4" Type="${REL}footer" Target="footer1.xml"/>`;
   for (const r of P.rels) docRels += `<Relationship Id="${r.id}" Type="${REL}${r.type}" Target="${XE(r.target)}"${r.ext ? ' TargetMode="External"' : ''}/>`;
-  zip.file('word/_rels/document.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${docRels}</Relationships>`);
+  if (snap.payload) docRels += `<Relationship Id="rId900" Type="${REL}customXml" Target="../customXml/item1.xml"/>`;
+  zfile('word/_rels/document.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${docRels}</Relationships>`);
   const sect = `<w:sectPr>${hdr ? '<w:headerReference w:type="default" r:id="rId3"/>' : ''}${ftr ? '<w:footerReference w:type="default" r:id="rId4"/>' : ''}<w:pgSz w:w="${tw(W)}" w:h="${tw(Hh)}"${s.orient === 'landscape' ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${tw(m.t)}" w:right="${tw(m.r)}" w:bottom="${tw(m.b)}" w:left="${tw(m.l)}" w:header="${tw(Math.max(24, m.t / 2))}" w:footer="${tw(Math.max(24, m.b / 2))}" w:gutter="0"/>${s.diffFirst ? '<w:titlePg/>' : ''}</w:sectPr>`;
-  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W_NS} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${P.body}${sect}</w:body></w:document>`);
-  zip.file('word/styles.xml', STYLES_XML);
-  zip.file('word/numbering.xml', P.numbering);
-  if (hdr) zip.file('word/header1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${W_NS}>${hdr}</w:hdr>`);
-  if (ftr) zip.file('word/footer1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${W_NS}>${ftr}</w:ftr>`);
-  for (const x of P.media) zip.file('word/media/' + x.name, x.b64, { base64: true });
-  return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+  const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W_NS} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${P.body}${sect}</w:body></w:document>`;
+  zfile('word/document.xml', docXml);
+  if (snap.payload) {
+    // Oholio's own exact copy, so every detail comes back when the file is reopened here (Word ignores it)
+    let html = snap.payload.html;
+    for (const x of P.media) html = html.split(x.src).join('oholio-media:' + x.name);
+    const json = JSON.stringify({ ...snap.payload, html, app: 'Oholio Docs' });
+    const guid = (crypto.randomUUID ? crypto.randomUUID() : uid()).toUpperCase();
+    zfile('customXml/item1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><oholio xmlns="urn:mjdesigns:oholio-docs" version="1" hash="${await sha256hex(docXml)}">${XE(json)}</oholio>`);
+    zfile('customXml/itemProps1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="no"?><ds:datastoreItem ds:itemID="{${guid}}" xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="urn:mjdesigns:oholio-docs"/></ds:schemaRefs></ds:datastoreItem>`);
+    zfile('customXml/_rels/item1.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}customXmlProps" Target="itemProps1.xml"/></Relationships>`);
+  }
+  zfile('word/styles.xml', STYLES_XML);
+  zfile('word/numbering.xml', P.numbering);
+  if (hdr) zfile('word/header1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${W_NS}>${hdr}</w:hdr>`);
+  if (ftr) zfile('word/footer1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${W_NS}>${ftr}</w:ftr>`);
+  for (const x of P.media) zfile('word/media/' + x.name, x.b64, { base64: true, compression: 'STORE' });
+  return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 }, mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
 function exportBody(word) {
   const t = document.createElement('template'); t.innerHTML = cleanHTML(true);
@@ -1884,17 +2138,123 @@ async function exportDoc(kind) {
   if (!E.id) return;
   saveNow();
   const title = E.meta.title || 'Document', fname = safeName(title), s = E.body.settings, [W, Hh] = pageDims(s), m = marginsOf(s);
-  const inch = v => (v / 96).toFixed(2) + 'in';
   if (kind === 'pdf') { printDoc(); return; }
   if (kind === 'docx') {
-    try { const blob = await buildDocx(title, W, Hh, m, s); download(fname + '.docx', blob.type, blob); }
+    try { const blob = await buildDocx(snapshot()); download(fname + '.docx', blob.type, blob); }
     catch (e) { toast('Couldn’t build the Word file. Check your internet connection and try again.', 4000); }
   }
   if (kind === 'html') download(fname + '.html', 'text/html', `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${DOC_CSS}body{max-width:${W - m.l - m.r}px;margin:48px auto;padding:0 20px}img{max-width:100%}</style></head><body>${exportBody(false)}</body></html>`);
   if (kind === 'txt') download(fname + '.txt', 'text/plain', docEl.innerText);
-  if (kind === 'ohdoc') download(fname + '.ohdoc', 'application/json', JSON.stringify({ app: 'Oholio Docs', version: 1, title, html: cleanHTML(), ink: E.body.ink, comments: E.body.comments, settings: E.body.settings }));
+}
+/* The page's own document styles, for printing, PDFs and pictures */
+let pageCssCache = null;
+function pageCssText() {
+  if (pageCssCache) return pageCssCache;
+  let out = ':root,.pg-shot{--page:#fff;--page-ink:#1b1c22;--page-accent:#2b37b8;--page-muted:#5d6070;--page-line:#d3d6e0;--page-th:#f1f3ff;--primary:#5465ff}';
+  for (const sh of document.styleSheets) {
+    let rules; try { rules = sh.cssRules; } catch (e) { continue; }
+    for (const r of rules) {
+      const t = r.cssText;
+      if (t.startsWith('@counter-style')) { out += t; continue; }
+      const sel = r.selectorText || '';
+      if (sel && /\.(dc|sheet|hf|ftr|doc|ink)\b/.test(sel) && !/\.(marks|darkpage|drawing|erasing|painting|web|sel|cmt)\b|::highlight|toc-row:hover/.test(sel)) out += t;
+    }
+  }
+  return (pageCssCache = out);
+}
+function printHTML() {
+  const s = E.body.settings, [W, Hh] = pageDims(s), m = marginsOf(s);
+  const inch = v => (v / 96).toFixed(3) + 'in';
+  const cssStr = v => '"' + String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ') + '"';
+  const numExpr = s.pageNumFmt === 'num' ? 'counter(page)' : s.pageNumFmt === 'of' ? '"Page " counter(page) " of " counter(pages)' : '"Page " counter(page)';
+  const font = "font:10pt 'Times New Roman',Times,serif;color:#5d6070";
+  const boxes = [];
+  if (s.header) boxes.push(`@top-left{content:${cssStr(s.header)};${font}}`);
+  if (s.footer) boxes.push(`@bottom-${s.pageNum === 'left' ? 'right' : 'left'}{content:${cssStr(s.footer)};${font}}`);
+  if (s.pageNum !== 'none') boxes.push(`@${s.pageNum === 'top-right' ? 'top-right' : 'bottom-' + s.pageNum}{content:${numExpr};${font}}`);
+  const first = s.diffFirst ? '@page:first{@top-left{content:none}@top-right{content:none}@bottom-left{content:none}@bottom-center{content:none}@bottom-right{content:none}}' : '';
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(E.meta.title || 'Document')}</title><style>@page{size:${inch(W)} ${inch(Hh)};margin:${inch(m.t)} ${inch(m.r)} ${inch(m.b)} ${inch(m.l)};${boxes.join('')}}${first}${pageCssText()}html,body{margin:0;background:#fff}.dc .pgbreak{break-after:page;height:0}</style></head><body><div class="dc">${exportBody(false)}</div></body></html>`;
+}
+/* Pictures of each page, drawn from the page as it looks on screen */
+async function renderPagePngs(scale = 2) {
+  if (E.view !== 'print') setViewMode('print', true);
+  paginate();
+  const s = E.body.settings, [W, Hh] = pageDims(s), stride = Hh + GAP, n = E.pages;
+  const clone = docEl.cloneNode(true);
+  clone.removeAttribute('contenteditable'); clone.removeAttribute('spellcheck');
+  clone.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable'));
+  clone.querySelectorAll('img.sel').forEach(x => x.classList.remove('sel'));
+  clone.querySelectorAll('span.cmt').forEach(x => x.replaceWith(...x.childNodes));
+  const xs = new XMLSerializer();
+  const parts = xs.serializeToString(sheetsEl.cloneNode(true)) + xs.serializeToString(clone) + xs.serializeToString(inkEl.cloneNode(true));
+  const css = pageCssText();
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${Hh}"><foreignObject x="0" y="0" width="${W}" height="${Hh}"><div xmlns="http://www.w3.org/1999/xhtml" class="pg-shot" style="position:relative;width:${W}px;height:${Hh}px;overflow:hidden;background:#fff"><style><![CDATA[${css}]]></style><div style="position:absolute;left:0;top:${-i * stride}px;width:${W}px;height:${n * stride}px">${parts}</div></div></foreignObject></svg>`;
+    const img = new Image();
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    await img.decode();
+    const c = document.createElement('canvas'); c.width = Math.round(W * scale); c.height = Math.round(Hh * scale);
+    const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height); cx.drawImage(img, 0, 0, c.width, c.height);
+    out.push(await new Promise(res => c.toBlob(res, 'image/png')));
+  }
+  return out;
+}
+async function savePngs() {
+  toast('Making pictures of your pages…', 4000);
+  let blobs;
+  try { blobs = await renderPagePngs(2); } catch (e) { toast('Couldn’t make the pictures.', 4000); return; }
+  const title = safeName(E.meta.title || 'Document');
+  if (DESK) {
+    const p = await askSavePath(title, 'png', 'Save as Picture'); if (!p) return;
+    const base = p.replace(/\.png$/i, '');
+    for (let i = 0; i < blobs.length; i++) {
+      const target = blobs.length === 1 ? p : `${base} - Page ${i + 1}.png`;
+      const r = await DESK.writeFile(target, new Uint8Array(await blobs[i].arrayBuffer()));
+      if (!r || !r.ok) { toast('Couldn’t save the pictures. ' + (r && r.error || ''), 5000); return; }
+    }
+    toast(blobs.length === 1 ? 'Saved ' + baseName(p) : `Saved ${blobs.length} pictures, one for each page`, 4000);
+    return;
+  }
+  if (blobs.length === 1) { download(title + '.png', 'image/png', blobs[0]); return; }
+  const JSZip = await loadJSZip(); const z = new JSZip();
+  blobs.forEach((b, i) => z.file(`${title} - Page ${i + 1}.png`, b));
+  download(title + ' pages.zip', 'application/zip', await z.generateAsync({ type: 'blob' }));
+}
+async function savePdf() {
+  if (!DESK) { toast('Saving as PDF works in the desktop app. Download it from the Oholio Docs download page.', 5000); return; }
+  const p = await askSavePath(E.meta.title || 'Document', 'pdf', 'Save as PDF'); if (!p) return;
+  const m = marginsOf(E.body.settings), inch = v => v / 96;
+  toast('Saving PDF…', 8000);
+  const r = await DESK.savePdf(printHTML(), p, { top: inch(m.t), bottom: inch(m.b), left: inch(m.l), right: inch(m.r) });
+  toast(r && r.ok ? 'Saved ' + baseName(p) : 'Couldn’t save the PDF. ' + (r && r.error || ''), 5000);
+}
+function saveAsDialog() {
+  if (!E.id) return;
+  saveNow();
+  const opts = [
+    ['docx', ic('file-text'), 'Word document', DESK ? 'Opens in Word and Oholio Docs. You keep working in the new file.' : 'Opens in Word and Oholio Docs.'],
+    ['pdf', ic('printer'), 'PDF', DESK ? 'For printing and sharing. Looks the same everywhere.' : 'Use the desktop app to save a PDF.'],
+    ['png', ic('image'), 'Picture (PNG)', 'One picture for each page.'],
+    ['html', ic('globe'), 'Web page', 'Opens in any web browser.'],
+    ['txt', ic('type'), 'Plain text', 'Just the words, no formatting.'],
+  ];
+  const run = k => () => { setTimeout(() => (k === 'docx' ? (DESK ? saveAsWord() : exportDoc('docx')) : k === 'pdf' ? savePdf() : k === 'png' ? savePngs() : exportDoc(k)), 0); };
+  openModal(`<h3>Save As</h3><p class="sub">Choose the kind of file to make.</p><div class="saveas">${opts.map(([k, icon, label, note]) => `<button class="sa-opt" data-m="fmt-${k}" ${!DESK && k === 'pdf' ? 'disabled' : ''}>${icon}<span><b>${label}</b><small>${note}</small></span><em>.${k}</em></button>`).join('')}</div><div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button></div>`,
+    { 'fmt-docx': run('docx'), 'fmt-pdf': run('pdf'), 'fmt-png': run('png'), 'fmt-html': run('html'), 'fmt-txt': run('txt') });
 }
 function printDoc() {
+  if (DESK) {
+    // The desktop app prints from a small window of its own, so the print dialog opens right away.
+    // If that can't print (for example when no printer is set up yet), it falls back to printing this page.
+    saveNow();
+    DESK.print(printHTML()).then(r => { if (r && !r.ok && !/cancel/i.test(r.reason || '')) printInPage(); }, () => printInPage());
+    return;
+  }
+  printInPage();
+}
+function printInPage() {
+  if (!E.id) return;
   const s = E.body.settings, [W, Hh] = pageDims(s), m = marginsOf(s);
   const inch = v => (v / 96).toFixed(2) + 'in';
   const cssStr = v => '"' + String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ') + '"';
@@ -1963,32 +2323,23 @@ function menuFor(name, anchor) {
   }
 }
 function fileMenu(anchor) {
+  const onDisk = DESK && E.meta && E.meta.path;
   openMenu(anchor, [
-    { label: 'New document', icon: 'file-plus', act: () => { saveNow(); newDoc(); } },
-    { label: 'Open…', icon: 'folder-open', act: () => $('#fileOpen').click() },
+    { label: 'New document…', icon: 'file-plus', kbd: DESK ? MOD + 'N' : '', act: () => newDoc() },
+    { label: 'Open…', icon: 'folder-open', kbd: DESK ? MOD + 'O' : '', act: openFromDisk },
     { label: 'Home', icon: 'house', act: showHome },
     { sep: true },
-    { label: 'Save', icon: 'save', kbd: MOD + 'S', act: () => { saveNow(); toast('Saved'); } },
+    { label: 'Save', icon: 'save', kbd: MOD + 'S', act: saveCommand },
+    { label: 'Save As…', icon: 'download', kbd: (isMac ? '⇧⌘' : 'Ctrl+Shift+') + 'S', act: saveAsDialog },
+    { label: 'Print…', icon: 'printer', kbd: MOD + 'P', act: () => exportDoc('pdf') },
+    { sep: true },
+    ...(onDisk ? [{ label: DESK.platform === 'darwin' ? 'Show in Finder' : 'Show in File Explorer', icon: 'folder-open', act: () => DESK.reveal(E.meta.path) }] : []),
     { label: 'Rename…', icon: 'pencil', act: () => renameDoc(E.id) },
-    { label: 'Make a copy', icon: 'copy', act: () => { saveNow(); const id = duplicateDoc(E.id); if (id) openDoc(id); toast('Opened a copy'); } },
+    { label: 'Make a copy…', icon: 'copy', act: () => duplicateDoc(E.id) },
     { sep: true },
-    { label: 'Print or save as PDF…', icon: 'printer', kbd: MOD + 'P', act: () => exportDoc('pdf') },
-    { label: 'Download as Word (.docx)', icon: 'file-down', act: () => exportDoc('docx') },
-    ...(downloadsNS ? [] : [{ label: 'Download as Oholio Docs file', icon: 'download', act: () => exportDoc('ohdoc') }]),
-    { sep: true },
-    { label: 'Delete document', icon: 'trash-2', danger: true, act: () => deleteDoc(E.id) },
+    { label: onDisk ? 'Remove from list' : 'Delete document', icon: 'trash-2', danger: true, act: () => deleteDoc(E.id) },
     ...(DESK ? [{ sep: true }, { label: 'Check for updates', icon: 'refresh-cw', act: () => DESK.checkForUpdates(true) }, { head: `Oholio Docs ${DESK.version}` }] : []),
   ]);
-}
-function exportMenu(anchor) {
-  openMenu(anchor, [
-    { head: 'Export' },
-    { label: 'Print or save as PDF…', icon: 'printer', act: () => exportDoc('pdf') },
-    { label: 'Word document (.docx)', icon: 'file-down', act: () => exportDoc('docx') },
-    { label: 'Web page (.html)', icon: 'globe', act: () => exportDoc('html') },
-    { label: 'Plain text (.txt)', icon: 'file-text', act: () => exportDoc('txt') },
-    ...(downloadsNS ? [] : [{ label: 'Oholio Docs file (.ohdoc)', icon: 'download', act: () => exportDoc('ohdoc') }]),
-  ], { alignRight: true });
 }
 function themeMenu(anchor) {
   openMenu(anchor, [{ label: 'Light', icon: 'sun', check: prefs.theme === 'light', act: () => setTheme('light') }, { label: 'Dark', icon: 'moon', check: prefs.theme === 'dark', act: () => setTheme('dark') }, { label: 'Match my computer', icon: 'monitor', check: prefs.theme === 'system', act: () => setTheme('system') }], { alignRight: true });
@@ -1997,7 +2348,7 @@ function themeMenu(anchor) {
 /* ---------- commands ---------- */
 const fmt = q => docCmd(() => { exec('styleWithCSS', true); exec(q); });
 const CMDS = {
-  save: () => { saveNow(); toast('Saved'); },
+  save: () => saveCommand(), 'save-as': () => saveAsDialog(),
   undo: () => hist.undo(), redo: () => hist.redo(),
   find: () => (F.open ? closeFind() : openFind(false)), replace: () => openFind(true),
   cut: docCmd(() => { if (!exec('cut')) toast(`Press ${MOD}X to cut`); }),
@@ -2027,8 +2378,8 @@ const CMDS = {
   'del-row': docCmd(() => tableOp('del-row')), 'del-col': docCmd(() => tableOp('del-col')), 'del-table': docCmd(() => tableOp('del-table')), 'header-row': docCmd(() => tableOp('header-row')),
 };
 const ACTS = {
-  new: () => newDoc(), open: () => $('#fileOpen').click(), home: () => showHome(),
-  'file-menu': a => fileMenu(a), 'export-menu': a => exportMenu(a), 'theme-menu': a => themeMenu(a),
+  new: () => newDoc(), open: () => openFromDisk(), home: () => showHome(),
+  'file-menu': a => fileMenu(a), 'theme-menu': a => themeMenu(a),
   'upd-go': () => startUpdate(), 'upd-later': () => { UPD.hidden = true; renderUpd(); }, 'check-updates': () => DESK && DESK.checkForUpdates(true),
 };
 
@@ -2043,7 +2394,7 @@ document.addEventListener('click', e => {
   const d = t.dataset;
   if (d.fav) { e.stopPropagation(); toggleFav(d.fav); return; }
   if (d.more) { e.stopPropagation(); rowMenu(t, d.more); return; }
-  if (d.open) { openDoc(d.open); return; }
+  if (d.open) { openEntry(d.open); return; }
   if (d.cmd) { const f = CMDS[d.cmd]; if (f) f(t); return; }
   if (d.act) { const f = ACTS[d.act]; if (f) f(t); return; }
   if (d.tab) { setTab(d.tab); return; }
@@ -2075,7 +2426,8 @@ $('#sbPage').addEventListener('click', () => {
 $('#autosave').checked = prefs.autosave !== false;
 $('#autosave').addEventListener('change', e => { prefs.autosave = e.target.checked; savePrefs(); if (prefs.autosave) saveNow(); else setSaveState('unsaved'); toast(prefs.autosave ? 'AutoSave is on' : `AutoSave is off. Press ${MOD}S to save.`); });
 const titleIn = $('#docTitle');
-titleIn.addEventListener('input', () => { if (!E.meta) return; E.meta.title = titleIn.value.trim() || 'Untitled'; document.title = E.meta.title + ' · Oholio Docs'; scheduleSave(); });
+titleIn.addEventListener('input', () => { if (!E.meta || (DESK && E.meta.path)) return; E.meta.title = titleIn.value.trim() || 'Untitled'; document.title = E.meta.title + ' · Oholio Docs'; scheduleSave(); });
+titleIn.addEventListener('change', async () => { if (!(DESK && E.meta && E.meta.path)) return; const v = titleIn.value.trim(); if (!v || !(await renameEntry(E.meta, v))) titleIn.value = E.meta.title; });
 titleIn.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); restoreSel(); } });
 titleIn.addEventListener('blur', () => { if (E.meta && !titleIn.value.trim()) titleIn.value = E.meta.title; });
 $('#fileOpen').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) { if (E.id) saveNow(); importFiles(f); } });
@@ -2130,7 +2482,7 @@ docEl.addEventListener('keydown', e => {
     const map = { b: 'bold', i: 'italic', u: 'underline', e: 'align-center', l: 'align-left', j: 'align-justify', ']': 'grow', '[': 'shrink' };
     if (k === 'z') { e.preventDefault(); if (e.shiftKey) hist.redo(); else hist.undo(); return; }
     if (k === 'y' && !isMac) { e.preventDefault(); hist.redo(); return; }
-    if (k === 's') { e.preventDefault(); CMDS.save(); return; }
+    if (k === 's') { e.preventDefault(); if (e.shiftKey) saveAsDialog(); else CMDS.save(); return; }
     if (k === 'f') { e.preventDefault(); openFind(false); return; }
     if (k === 'h' && !isMac) { e.preventDefault(); openFind(true); return; }
     if (k === 'k') { e.preventDefault(); linkDialog(); return; }
@@ -2162,6 +2514,12 @@ document.addEventListener('keydown', e => {
     if (E.img) hideImgPop();
   }
   if (!E.id && mod && e.key.toLowerCase() === 'f') { e.preventDefault(); $('#homeSearch').focus(); }
+  // Save, Save As and Print work wherever the cursor is (the page handles them itself when you're typing)
+  if (E.id && mod && !e.altKey && !e.defaultPrevented && !modalState) {
+    const k = e.key.toLowerCase();
+    if (k === 's') { e.preventDefault(); if (e.shiftKey) saveAsDialog(); else CMDS.save(); return; }
+    if (k === 'p' && !e.shiftKey) { e.preventDefault(); exportDoc('pdf'); return; }
+  }
   if (E.id && mod && !e.altKey && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y') && document.activeElement && document.activeElement.closest('.ribbon, .tabs, .titlebar') && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); if (e.key.toLowerCase() === 'y' || e.shiftKey) hist.redo(); else hist.undo(); }
 });
 addEventListener('beforeunload', () => { if (E.id) saveNow(true); });
@@ -2221,11 +2579,12 @@ function startUpdate() {
 function onMenu(cmd) {
   closeMenu();
   if (cmd === 'new') { if (E.id) saveNow(true); newDoc(); }
-  else if (cmd === 'open') $('#fileOpen').click();
+  else if (cmd === 'open') openFromDisk();
   else if (cmd === 'home') showHome();
   else if (cmd === 'save') { if (E.id) CMDS.save(); }
   else if (cmd === 'print') { if (E.id) exportDoc('pdf'); else toast('Open a document to print it'); }
-  else if (cmd === 'export-docx') { if (E.id) exportDoc('docx'); else toast('Open a document to save it as a Word file'); }
+  else if (cmd === 'save-as') { if (E.id) saveAsDialog(); else toast('Open a document first'); }
+  else if (cmd === 'reveal') { if (E.id && E.meta.path) DESK.reveal(E.meta.path); else toast(E.id ? 'This document isn’t saved to a file yet' : 'Open a document first'); }
   else if (cmd === 'find') { if (E.id) openFind(false); else $('#homeSearch').focus(); }
 }
 if (DESK) {
@@ -2233,6 +2592,15 @@ if (DESK) {
   DESK.onUpdate(onUpd);
   DESK.onMenu(onMenu);
   DESK.onStoreError(msg => toast('Couldn’t save to disk: ' + msg, 5000));
+  DESK.onOpenPaths(async list => {
+    let last = null;
+    for (const p of list) { const id = await openPath(p); if (id) last = id; }
+    if (last && last !== E.id) openDoc(last);
+  });
+  DESK.onClosing(async () => {
+    try { if (E.id) { saveNow(true); await flushFile(); } } catch (e) { /* closing anyway */ }
+    DESK.closeOk();
+  });
 }
 
 /* ---------- boot ---------- */
@@ -2244,7 +2612,7 @@ function boot() {
   $('#foreBar').style.background = E.fore; $('#hiliteBar').style.background = E.hilite;
   setOn('spell', true);
   renderHome();
-  if (DESK) { const v = $('#appVer'); if (v) { v.textContent = 'Version ' + DESK.version; v.hidden = false; } }
+  if (DESK) { const v = $('#appVer'); if (v) { v.textContent = 'Version ' + DESK.version; v.hidden = false; } DESK.ready(); }
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (E.id) schedulePaginate(); });
   const hk = (location.hash || '').slice(1);
   if (hk === 'new') newDoc();

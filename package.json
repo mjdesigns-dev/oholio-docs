@@ -1,7 +1,7 @@
 {
   "name": "oholio-docs",
   "productName": "Oholio Docs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A simple word processor from Oholio: documents, lists, tables, pictures and comments, with light and dark mode.",
   "author": "MJ Designs",
   "homepage": "https://mjdesigns-dev.github.io/oholio-docs/",
@@ -24,7 +24,7 @@
   "build": {
     "appId": "com.mjdesigns.oholiodocs",
     "productName": "Oholio Docs",
-    "copyright": "Copyright © 2026 MJ Designs",
+    "copyright": "Copyright \u00a9 2026 MJ Designs",
     "files": [
       "main.js",
       "preload.js",
@@ -106,6 +106,16 @@
         "width": 540,
         "height": 380
       }
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": "docx",
+        "name": "Word Document",
+        "description": "Word Document",
+        "role": "Editor",
+        "rank": "Default",
+        "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      }
+    ]
   }
 }

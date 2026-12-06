@@ -1,5 +1,5 @@
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const info = ipcRenderer.sendSync('desk-info');
 contextBridge.exposeInMainWorld('oholioDesktop', {
   version: info.version,
@@ -11,6 +11,22 @@ contextBridge.exposeInMainWorld('oholioDesktop', {
     del: key => ipcRenderer.send('store-del', String(key)),
   },
   showLibrary: () => ipcRenderer.send('show-library'),
+  home: info.home,
+  documents: info.documents,
+  saveDialog: o => ipcRenderer.invoke('save-dialog', o || {}),
+  openDialog: o => ipcRenderer.invoke('open-dialog', o || {}),
+  readFile: p => ipcRenderer.invoke('file-read', String(p)),
+  writeFile: (p, bytes) => ipcRenderer.invoke('file-write', String(p), bytes),
+  fileExists: p => ipcRenderer.invoke('file-exists', String(p)),
+  renameFile: (p, name) => ipcRenderer.invoke('file-rename', String(p), String(name)),
+  reveal: p => ipcRenderer.send('reveal', String(p)),
+  print: html => ipcRenderer.invoke('print-html', String(html)),
+  savePdf: (html, p, margins) => ipcRenderer.invoke('pdf-html', String(html), String(p), margins || {}),
+  pathForFile: f => { try { return webUtils.getPathForFile(f) || ''; } catch (e) { return ''; } },
+  onOpenPaths: cb => { ipcRenderer.on('open-paths', (e, list) => cb(list)); },
+  onClosing: cb => { ipcRenderer.on('app-closing', () => cb()); },
+  closeOk: () => ipcRenderer.send('close-ok'),
+  ready: () => ipcRenderer.send('renderer-ready'),
   checkForUpdates: manual => ipcRenderer.send('check-updates', !!manual),
   installUpdate: () => ipcRenderer.send('install-update'),
   openExternal: url => ipcRenderer.send('open-external', String(url)),

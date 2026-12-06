@@ -1,11 +1,13 @@
 'use strict';
 /* Oholio Docs desktop app.
-   Loads the word processor from inside the program (app://oholio), keeps every document as a file in the
-   app's library folder, asks where to save exports, offers spelling suggestions on right-click, and keeps
-   itself up to date from the GitHub releases page. */
+   Loads the word processor from inside the program (app://oholio). Documents are Word files (.docx) wherever
+   you save them: double-clicking one opens it here, and Word can open the same file. Also: spelling
+   suggestions on right-click, quick printing and PDFs through a small hidden window, and updates from the
+   GitHub releases page. */
 const { app, BrowserWindow, protocol, net, session, shell, Menu, dialog, ipcMain, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const fsp = fs.promises;
 const os = require('os');
 const crypto = require('crypto');
 const { execFile, spawn } = require('child_process');
@@ -23,10 +25,28 @@ app.setAppUserModelId('com.mjdesigns.oholiodocs');
 
 let mainWin = null;
 
+/* Word files opened from Finder or File Explorer (double-click, Open With, or dropped on the app icon) */
+const pendingOpen = [];
+let rendererReady = false;
+function queueOpen(paths) {
+  const list = (paths || []).filter(p => typeof p === 'string' && /\.docx$/i.test(p) && fs.existsSync(p));
+  if (!list.length) return;
+  if (rendererReady && mainWin && !mainWin.isDestroyed()) {
+    mainWin.webContents.send('open-paths', list);
+    if (mainWin.isMinimized()) mainWin.restore();
+    mainWin.focus();
+  } else pendingOpen.push(...list);
+}
+app.on('open-file', (e, p) => { e.preventDefault(); queueOpen([p]); });
+queueOpen(process.argv.slice(1));
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => { if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); } });
+  app.on('second-instance', (e, argv) => {
+    if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); }
+    queueOpen(argv.slice(1));
+  });
   app.whenReady().then(start);
 }
 
@@ -85,6 +105,81 @@ ipcMain.on('store-set-sync', (e, k, v) => { try { storeSet(k, v); e.returnValue 
 ipcMain.on('store-del', (e, k) => { try { fs.unlinkSync(keyFile(k)); } catch (err) { /* already gone */ } });
 ipcMain.on('show-library', () => { const d = LIB(); fs.mkdirSync(d, { recursive: true }); shell.openPath(d); });
 
+/* ---------- documents on disk ---------- */
+function friendlyErr(err) {
+  const c = err && err.code;
+  if (c === 'EBUSY' || c === 'EPERM' || c === 'EACCES') return 'The file is open in another app (like Word), or this folder can’t be changed. Close it there and try again.';
+  if (c === 'ENOENT') return 'That folder isn’t there anymore.';
+  if (c === 'ENOSPC') return 'The disk is full.';
+  return String(err && err.message || err);
+}
+async function writeFileAtomic(file, data) {
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.saving-${process.pid}`);
+  await fsp.writeFile(tmp, data);
+  try { await fsp.rename(tmp, file); } catch (err) { await fsp.rm(tmp, { force: true }).catch(() => {}); throw err; }
+}
+ipcMain.handle('save-dialog', async (e, o = {}) => {
+  const r = await dialog.showSaveDialog(mainWin, { title: o.title || 'Save', defaultPath: o.defaultPath || undefined, filters: o.filters || undefined, buttonLabel: o.buttonLabel || 'Save', properties: ['createDirectory', 'showOverwriteConfirmation'] });
+  return r.canceled || !r.filePath ? null : r.filePath;
+});
+ipcMain.handle('open-dialog', async (e, o = {}) => {
+  const r = await dialog.showOpenDialog(mainWin, { title: 'Open', defaultPath: o.defaultPath || undefined, properties: ['openFile', 'multiSelections'], filters: [{ name: 'Documents', extensions: ['docx', 'txt', 'md', 'html', 'htm', 'ohdoc'] }, { name: 'Word Documents', extensions: ['docx'] }] });
+  return r.canceled ? [] : r.filePaths;
+});
+ipcMain.handle('file-read', async (e, p) => {
+  try { const data = await fsp.readFile(p); return { ok: true, data }; }
+  catch (err) { return { ok: false, error: err && err.code === 'ENOENT' ? 'missing' : friendlyErr(err) }; }
+});
+ipcMain.handle('file-write', async (e, p, data) => {
+  try { await writeFileAtomic(String(p), Buffer.from(data)); return { ok: true }; }
+  catch (err) { return { ok: false, error: friendlyErr(err) }; }
+});
+ipcMain.handle('file-exists', async (e, p) => { try { return fs.statSync(String(p)).isFile(); } catch (err) { return false; } });
+ipcMain.handle('file-rename', async (e, from, newName) => {
+  try {
+    const name = String(newName).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!name || name === '.docx') return { ok: false, error: 'empty' };
+    const to = path.join(path.dirname(from), name);
+    if (to === from) return { ok: true, path: to };
+    if (fs.existsSync(to) && to.toLowerCase() !== String(from).toLowerCase()) return { ok: false, error: 'exists' };
+    await fsp.rename(from, to);
+    return { ok: true, path: to };
+  } catch (err) { return { ok: false, error: friendlyErr(err) }; }
+});
+ipcMain.on('reveal', (e, p) => { try { shell.showItemInFolder(String(p)); } catch (err) { /* nothing to show */ } });
+ipcMain.on('renderer-ready', () => {
+  rendererReady = true;
+  if (pendingOpen.length && mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('open-paths', pendingOpen.splice(0));
+});
+
+/* ---------- printing and PDFs ----------
+   The page to print is put in a small hidden window of its own, so the print dialog comes up right away
+   instead of the whole app being laid out for printing first. */
+async function htmlWindow(html) {
+  const tmp = path.join(os.tmpdir(), `oholio-docs-print-${process.pid}-${Date.now()}.html`);
+  await fsp.writeFile(tmp, html, 'utf8');
+  const w = new BrowserWindow({ show: false, width: 1000, height: 1300, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
+  const done = () => { if (!w.isDestroyed()) w.destroy(); fsp.rm(tmp, { force: true }).catch(() => {}); };
+  try { await w.loadFile(tmp); } catch (err) { done(); throw err; }
+  return { w, done };
+}
+ipcMain.handle('print-html', async (e, html) => {
+  let h;
+  try { h = await htmlWindow(String(html)); } catch (err) { return { ok: false, error: friendlyErr(err) }; }
+  return new Promise(res => h.w.webContents.print({ printBackground: true }, (ok, reason) => { h.done(); res({ ok, reason: reason || '' }); }));
+});
+ipcMain.handle('pdf-html', async (e, html, file, margins) => {
+  let h;
+  try {
+    h = await htmlWindow(String(html));
+    const m = margins || {};
+    const data = await h.w.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true, margins: { top: +m.top || 0, bottom: +m.bottom || 0, left: +m.left || 0, right: +m.right || 0 } });
+    await writeFileAtomic(String(file), data);
+    return { ok: true };
+  } catch (err) { return { ok: false, error: friendlyErr(err) }; }
+  finally { if (h) h.done(); }
+});
+
 /* ---------- the window ---------- */
 function createMainWindow() {
   mainWin = new BrowserWindow({
@@ -110,9 +205,26 @@ function createMainWindow() {
     else if (params.selectionText) items.push({ role: 'copy' });
     if (items.length) Menu.buildFromTemplate(items).popup({ window: mainWin });
   });
-  mainWin.on('closed', () => { mainWin = null; });
+  mainWin.on('close', e => {
+    if (allowClose) return;
+    e.preventDefault();
+    flushRenderer().then(() => { allowClose = true; if (mainWin && !mainWin.isDestroyed()) mainWin.close(); });
+  });
+  mainWin.on('closed', () => { mainWin = null; rendererReady = false; allowClose = false; });
   wc.once('did-finish-load', () => { setTimeout(() => checkForUpdates(false), 6000); setInterval(() => checkForUpdates(false), 60 * 60 * 1000); });
 }
+/* Before the window closes (or the app quits to update), the page writes any unsaved changes to the file. */
+let allowClose = false;
+const flushWaiters = [];
+function flushRenderer(timeout = 10000) {
+  return new Promise(res => {
+    if (!mainWin || mainWin.isDestroyed()) return res();
+    flushWaiters.push(res);
+    mainWin.webContents.send('app-closing');
+    setTimeout(res, timeout);
+  });
+}
+ipcMain.on('close-ok', () => { flushWaiters.splice(0).forEach(f => f()); });
 function openExternal(url) { if (/^(https?|mailto):/i.test(String(url || ''))) shell.openExternal(url).catch(() => {}); }
 const toPage = cmd => { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('menu', cmd); };
 
@@ -120,15 +232,15 @@ function buildMenu() {
   const template = [
     ...(isMac ? [{ role: 'appMenu' }] : []),
     { label: 'File', submenu: [
-      { label: 'New Document', accelerator: 'CmdOrCtrl+N', click: () => toPage('new') },
+      { label: 'New Document…', accelerator: 'CmdOrCtrl+N', click: () => toPage('new') },
       { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => toPage('open') },
       { label: 'Home', accelerator: 'CmdOrCtrl+Shift+H', click: () => toPage('home') },
       { type: 'separator' },
       { label: 'Save', accelerator: 'CmdOrCtrl+S', registerAccelerator: false, click: () => toPage('save') },
-      { label: 'Save as Word Document…', accelerator: 'CmdOrCtrl+Shift+S', click: () => toPage('export-docx') },
+      { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', registerAccelerator: false, click: () => toPage('save-as') },
       { label: 'Print…', accelerator: 'CmdOrCtrl+P', registerAccelerator: false, click: () => toPage('print') },
       { type: 'separator' },
-      { label: 'Show Documents Folder', click: () => { const d = LIB(); fs.mkdirSync(d, { recursive: true }); shell.openPath(d); } },
+      { label: isMac ? 'Show in Finder' : 'Show in File Explorer', click: () => toPage('reveal') },
       { type: 'separator' },
       isMac ? { role: 'close' } : { role: 'quit', label: 'Exit' }] },
     { label: 'Edit', submenu: [
@@ -143,7 +255,7 @@ function buildMenu() {
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
-ipcMain.on('desk-info', e => { e.returnValue = { version: app.getVersion(), platform: process.platform, downloadPage: DOWNLOAD_PAGE }; });
+ipcMain.on('desk-info', e => { e.returnValue = { version: app.getVersion(), platform: process.platform, downloadPage: DOWNLOAD_PAGE, home: app.getPath('home'), documents: app.getPath('documents') }; });
 ipcMain.on('open-external', (e, url) => openExternal(url));
 
 /* ---------- updates ----------
@@ -156,7 +268,6 @@ ipcMain.on('open-external', (e, url) => openExternal(url));
    quit. A copy downloaded by the app itself isn't quarantined, so macOS opens it without asking again.
    Windows: electron-updater downloads the new installer (checked against latest.yml) and runs it quietly.
    (Same approach as Oholio Present and Oholio Design.) */
-const fsp = fs.promises;
 const UPDATE_API = process.env.OHOLIO_DOCS_UPDATE_API || `https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`;
 const UA = { 'User-Agent': 'Oholio-Docs' };
 let updateFound = null, updateBusy = false, lastErr = 0;
@@ -242,7 +353,7 @@ xattr -dr com.apple.quarantine "$OLD" 2>/dev/null
 rm -rf "$TMP"
 `;
 function progress(m) { sendUpdate({ state: 'progress', version: updateFound && updateFound.version, ...m }); }
-function quitForUpdate(fn) { setTimeout(fn, 700); }
+function quitForUpdate(fn) { flushRenderer().then(() => { allowClose = true; setTimeout(fn, 200); }); }
 async function installUpdate() {
   if (updateBusy) return;
   if (!updateFound || !updateFound.pkg) { sendUpdate({ state: 'error', manual: true, error: 'There’s no update to install. Check for updates first.' }); return; }
