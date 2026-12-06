@@ -717,6 +717,7 @@ async function openFromDisk() {
 function cleanHTML(forExport) {
   const c = docEl.cloneNode(true);
   for (const el of c.querySelectorAll('[data-push]')) { el.style.marginTop = el.dataset.omt || ''; el.removeAttribute('data-push'); el.removeAttribute('data-omt'); if (!el.getAttribute('style')) el.removeAttribute('style'); }
+  c.querySelectorAll('[data-pgsp]').forEach(x => x.remove());
   // list items that only hold a deeper list (Word lets a list skip a level) show no bullet of their own
   for (const li of c.querySelectorAll('li[data-gap]')) { li.removeAttribute('data-gap'); if (forExport) li.style.listStyleType = 'none'; }
   c.querySelectorAll('img.sel, .cmt.active').forEach(x => { x.classList.remove('sel', 'active'); if (!x.className) x.removeAttribute('class'); });
@@ -730,7 +731,7 @@ function cleanHTML(forExport) {
 /* ---------- undo history (snapshots) ---------- */
 const hist = {
   stack: [], i: -1, timer: null,
-  snap() { return { html: cleanHTML(), ink: JSON.stringify(E.body.ink), cm: JSON.stringify(E.body.comments), sel: selPath() }; },
+  snap() { if (clearPageSpacers()) schedulePaginate(); return { html: cleanHTML(), ink: JSON.stringify(E.body.ink), cm: JSON.stringify(E.body.comments), sel: selPath() }; },
   reset() { clearTimeout(this.timer); this.timer = null; this.stack = [this.snap()]; this.i = 0; this.btns(); },
   schedule() { clearTimeout(this.timer); this.timer = setTimeout(() => this.commit(), 450); },
   commit() {
@@ -795,6 +796,22 @@ let pagRAF = 0;
 function schedulePaginate() { if (!pagRAF) pagRAF = requestAnimationFrame(() => { pagRAF = 0; paginate(); }); }
 function resetPushes() {
   for (const el of docEl.querySelectorAll('[data-push]')) { el.style.marginTop = el.dataset.omt || ''; el.removeAttribute('data-push'); el.removeAttribute('data-omt'); if (!el.getAttribute('style')) el.removeAttribute('style'); }
+  clearPageSpacers();
+}
+/* Page spacers: when a paragraph or table runs past the bottom of a page, a small invisible spacer is put
+   in at the start of the first line (or row) that doesn't fit, so the rest starts at the top of the next
+   page, like Word. They're only on screen: they come out before every edit, copy, undo step and save,
+   and are worked out again after. */
+function clearPageSpacers() {
+  const sps = docEl.querySelectorAll('[data-pgsp]');
+  if (!sps.length) return false;
+  for (const sp of sps) { const par = sp.parentNode; sp.remove(); if (par && sp.tagName !== 'TR') par.normalize(); }
+  return true;
+}
+function makeSpacer() {
+  const sp = document.createElement('span');
+  sp.className = 'pgsp'; sp.setAttribute('data-pgsp', ''); sp.setAttribute('contenteditable', 'false'); sp.setAttribute('aria-hidden', 'true');
+  return sp;
 }
 /* The pieces that move to the next page as a whole. A list item that has a deeper list inside it is split:
    its own line(s) are one piece and every item of the deeper list is its own piece, so long outlines
@@ -828,6 +845,7 @@ function units() {
 }
 function paginate() {
   if (!E.id || editorEl.hidden) return;
+  if (E.composing) return;   // never change the page while an accent or another language is being typed
   const s = E.body.settings, [W, Hh] = pageDims(s), m = marginsOf(s);
   const web = E.view === 'web';
   const pw = web ? Math.max(320, Math.min(canvasEl.clientWidth - 48, 1040)) : W;
@@ -859,20 +877,129 @@ function paginate() {
       el.style.marginTop = (cur + d) + 'px';
     }
   };
-  let forcePage = -1, lastBottom = m.t;
-  for (const u of units()) {
-    const el = u.el;
-    if (el.classList.contains('pgbreak')) { forcePage = Math.max(0, Math.floor(top(el) / stride)); continue; }
+  const pgTop = pg => pg * stride + m.t, pgBot = pg => pg * stride + Hh - m.b;
+  const Y = v => (v - base) / z;
+  // The lines of a paragraph (or a list item's own lines), from the text itself, top to bottom
+  const leaves = u => {
+    const out = [], w = document.createTreeWalker(u.el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+      acceptNode: n => n.nodeType === 1 ? (isList(n) || n.hasAttribute('data-pgsp') ? NodeFilter.FILTER_REJECT : /^(IMG|BR)$/.test(n.tagName) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) : (n.data.length ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
+    });
+    let n; while ((n = w.nextNode())) out.push(n);
+    return out;
+  };
+  const lineBoxes = u => {
+    const rects = [];
+    for (const n of leaves(u)) {
+      if (n.nodeType === 3) { rng.selectNodeContents(n); for (const r of rng.getClientRects()) if (r.height > 0) rects.push([Y(r.top), Y(r.bottom)]); }
+      else { const r = n.getBoundingClientRect(); if (r.height > 0) rects.push([Y(r.top), Y(r.bottom)]); }
+    }
+    rects.sort((a, b) => a[0] - b[0]);
+    const lines = [];
+    for (const [t, b] of rects) {
+      const L = lines[lines.length - 1];
+      if (L && Math.min(b, L.bottom) - Math.max(t, L.top) > 0.4 * Math.min(b - t, L.bottom - L.top)) { L.top = Math.min(L.top, t); L.bottom = Math.max(L.bottom, b); }
+      else lines.push({ top: t, bottom: b });
+    }
+    return lines;
+  };
+  // Put a spacer at the start of line `cut`, so that line starts at the top of the next page
+  const spaceBeforeLine = (u, lines, cut, target) => {
+    const mid = l => (l.top + l.bottom) / 2, thr = (mid(lines[cut - 1]) + mid(lines[cut])) / 2;
+    const charMid = (t, o) => { rng.setStart(t, o); rng.setEnd(t, o + 1); const r = rng.getBoundingClientRect(); return r.height ? Y((r.top + r.bottom) / 2) : -Infinity; };
+    for (const n of leaves(u)) {
+      let at = null;
+      if (n.nodeType === 3) {
+        rng.selectNodeContents(n); const rs = [...rng.getClientRects()].filter(r => r.height > 0);
+        if (!rs.length || Y((rs[rs.length - 1].top + rs[rs.length - 1].bottom) / 2) < thr) continue;
+        let lo = 0, hi = n.length - 1;
+        if (charMid(n, hi) < thr) continue;
+        while (lo < hi) { const md = (lo + hi) >> 1; if (charMid(n, md) >= thr) hi = md; else lo = md + 1; }
+        at = lo;
+      } else { const r = n.getBoundingClientRect(); if (Y((r.top + r.bottom) / 2) < thr) continue; at = 0; }
+      const sp = makeSpacer();
+      if (n.nodeType === 3 && at > 0) n.splitText(at).before(sp); else n.before(sp);
+      const spTop = top(sp);
+      sp.style.height = Math.max(0, target - spTop) + 'px';
+      return true;
+    }
+    return false;
+  };
+  // A paragraph that runs past the bottom of page `pg` continues on the next page, line by line. Like Word,
+  // it never leaves a single line alone at the bottom or the top of a page (widow and orphan control).
+  // Returns 'push' when the whole paragraph should move to the next page instead.
+  const flowLines = (u, pg) => {
+    for (let guard = 0; guard < 200; guard++) {
+      const lines = lineBoxes(u);
+      const first = lines.findIndex(l => l.bottom > pgTop(pg) + 1);
+      if (first < 0) return 'done';
+      const k = lines.findIndex(l => l.bottom > pgBot(pg) + 0.5);
+      if (k < 0) return 'done';                                 // the rest fits on this page
+      let cut = k;
+      if (lines.length - cut < 2) cut = lines.length - 2;       // no single line at the top of the next page
+      if (cut - first < 2) {                                    // no single line at the bottom of this page
+        if (first === 0 && top(u.el) > pgTop(pg) + 0.5) return 'push';
+        cut = Math.max(k, first + 1);
+      }
+      if (cut <= 0 || cut >= lines.length) return first === 0 ? 'push' : 'done';
+      if (!spaceBeforeLine(u, lines, cut, pgTop(pg + 1))) return 'done';
+      pg++;
+    }
+    return 'done';
+  };
+  // A table that runs past the bottom of a page continues on the next page, row by row
+  const flowRows = (tbl, pg) => {
+    if ([...tbl.querySelectorAll('td,th')].some(c => c.rowSpan > 1)) return 'push';
+    const cols = Math.max(1, ...[...tbl.rows].map(r => [...r.cells].reduce((a, c) => a + (c.colSpan || 1), 0)));
+    for (let guard = 0; guard < 200; guard++) {
+      const rows = [...tbl.rows].filter(r => !r.hasAttribute('data-pgsp'));
+      const first = rows.findIndex(r => bot(r) > pgTop(pg) + 1);
+      if (first < 0) return 'done';
+      const k = rows.findIndex(r => bot(r) > pgBot(pg) + 0.5);
+      if (k < 0) return 'done';
+      const headerOnly = k === 1 && [...rows[0].cells].every(c => c.tagName === 'TH');
+      if ((k === first || headerOnly) && first === 0 && top(tbl) > pgTop(pg) + 0.5) return 'push';   // nothing (or only the header row) fits here
+      if (k === first) return 'done';                           // a single row taller than a page can't be split
+      const tr = document.createElement('tr');
+      tr.setAttribute('data-pgsp', ''); tr.setAttribute('contenteditable', 'false'); tr.setAttribute('aria-hidden', 'true'); tr.className = 'pgsp-row';
+      const td = document.createElement('td'); td.colSpan = cols; tr.appendChild(td);
+      rows[k].before(tr);
+      for (let i = 0; i < 3; i++) { const d = pgTop(pg + 1) - top(rows[k]); if (Math.abs(d) < 0.5) break; td.style.height = Math.max(0, (parseFloat(td.style.height) || 0) + d) + 'px'; }
+      pg++;
+    }
+    return true;
+  };
+  const splittable = el => /^(P|LI|BLOCKQUOTE)$/.test(el.tagName) && !el.closest('.toc,.endnotes');
+  const isHeading = el => /^H[1-6]$/.test(el.tagName);
+  let forcePage = -1, lastBottom = m.t, prev = null;
+  const list = units();
+  for (let i = 0; i < list.length; i++) {
+    const u = list[i], el = u.el;
+    if (el.classList.contains('pgbreak')) { forcePage = Math.max(0, Math.floor(top(el) / stride)); prev = null; continue; }
     const t = top(el), b = u.until ? headBot(u) : bot(el), h = b - t;
     const pg = Math.max(0, Math.floor(t / stride));
-    const cTop = pg * stride + m.t, cBot = pg * stride + Hh - m.b;
+    const cTop = pgTop(pg), cBot = pgBot(pg);
     let target = null;
-    if (forcePage >= 0) { const ft = (forcePage + 1) * stride + m.t; if (t < ft - 0.5) target = ft; forcePage = -1; }
-    else if (t >= cBot - 1) target = (pg + 1) * stride + m.t;
+    if (forcePage >= 0) { const ft = pgTop(forcePage + 1); if (t < ft - 0.5) target = ft; forcePage = -1; }
+    else if (t >= cBot - 1) target = pgTop(pg + 1);
     else if (pg > 0 && t < cTop - 0.5) target = cTop;
-    else if (b > cBot + 0.5 && h <= avail && t > cTop + 0.5) target = (pg + 1) * stride + m.t;
-    if (target != null) pushTo(el, target);
+    else if (b > cBot + 0.5) {
+      // runs past the bottom of the page: paragraphs and tables continue on the next page, anything else moves
+      const r = splittable(el) ? flowLines(u, pg) : el.tagName === 'TABLE' ? flowRows(el, pg) : 'push';
+      if (r === 'push' && t > cTop + 0.5 && (h <= avail || splittable(el) || el.tagName === 'TABLE')) target = pgTop(pg + 1);
+    }
+    // Like Word, a heading is kept with the paragraph after it: if that paragraph starts on the next page, so does the heading
+    if (target != null && target === pgTop(pg + 1) && prev && isHeading(prev.el) && !prev.moved) {
+      const ht = top(prev.el), hp = Math.floor(ht / stride);
+      if (hp === pg && ht > cTop + 0.5) { prev.moved = true; pushTo(prev.el, target); i--; continue; }
+    }
+    if (target != null) {
+      pushTo(el, target);
+      // moved to the next page and still too long for it: continue it on the pages after
+      const npg = Math.floor(target / stride);
+      if ((u.until ? headBot(u) : bot(el)) > pgBot(npg) + 0.5) { if (splittable(el)) flowLines(u, npg); else if (el.tagName === 'TABLE') flowRows(el, npg); }
+    }
     lastBottom = Math.max(lastBottom, bot(el));
+    prev = u;
   }
   let n = Math.max(1, Math.floor((lastBottom - 1) / stride) + 1);
   if (forcePage >= 0) n = Math.max(n, forcePage + 2);
@@ -1287,9 +1414,9 @@ function tableOp(op) {
 function removeTable(t) { const next = t.nextElementSibling || newP(); if (!next.isConnected) t.after(next); t.remove(); placeCaret(next, 0); $('#tableTab').hidden = true; setTab('home'); }
 function moveCell(shift) {
   const cell = closestIn(selStartEl(), 'td,th'); if (!cell) return false;
-  const table = cell.closest('table'); let cells = [...table.querySelectorAll('td,th')];
+  const table = cell.closest('table'); const realCells = () => [...table.querySelectorAll('td,th')].filter(c => !c.closest('[data-pgsp]')); let cells = realCells();
   let i = cells.indexOf(cell) + (shift ? -1 : 1);
-  if (i >= cells.length) { docCmd(() => tableOp('row-below'))(); cells = [...table.querySelectorAll('td,th')]; i = cells.indexOf(cell) + 1; }
+  if (i >= cells.length) { docCmd(() => tableOp('row-below'))(); cells = realCells(); i = cells.indexOf(cell) + 1; }
   if (i < 0) return true;
   const target = cells[i]; const r = document.createRange(); r.selectNodeContents(target); setRange(r);
   return true;
@@ -1492,6 +1619,7 @@ function sanitize(html, ours = false) {
         continue;
       }
       if (c.nodeType !== 1) { c.remove(); continue; }
+      if (c.hasAttribute('data-pgsp')) { c.remove(); continue; }
       const tag = c.tagName, rule = TAG_RULES[tag];
       if (DROP_TAGS.test(tag) || tag.includes(':') || rule === 0) { c.remove(); continue; }
       if (!rule) { walk(c); c.replaceWith(...c.childNodes); continue; }
@@ -2181,7 +2309,7 @@ async function exportDoc(kind) {
     catch (e) { toast('Couldn’t build the Word file. Check your internet connection and try again.', 4000); }
   }
   if (kind === 'html') download(fname + '.html', 'text/html', `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${DOC_CSS}body{max-width:${W - m.l - m.r}px;margin:48px auto;padding:0 20px}img{max-width:100%}</style></head><body>${exportBody(false)}</body></html>`);
-  if (kind === 'txt') download(fname + '.txt', 'text/plain', docEl.innerText);
+  if (kind === 'txt') { clearPageSpacers(); const txt = docEl.innerText; schedulePaginate(); download(fname + '.txt', 'text/plain', txt); }
 }
 /* The page's own document styles, for printing, PDFs and pictures */
 let pageCssCache = null;
@@ -2484,11 +2612,15 @@ docEl.addEventListener('input', e => {
   afterChange();
 });
 docEl.addEventListener('beforeinput', e => {
+  if (!e.isComposing && clearPageSpacers()) schedulePaginate();
   if (e.inputType === 'historyUndo') { e.preventDefault(); hist.undo(); }
   else if (e.inputType === 'historyRedo') { e.preventDefault(); hist.redo(); }
   else if (e.inputType === 'insertParagraph' && closestIn(selStartEl(), '.endnotes li')) { e.preventDefault(); exec('insertLineBreak'); }
   else if (e.inputType === 'insertText' && e.data === ' ' && tryAutoList()) e.preventDefault();
 });
+docEl.addEventListener('compositionstart', () => { E.composing = true; if (clearPageSpacers()) { /* laid out again when typing ends */ } });
+docEl.addEventListener('compositionend', () => { E.composing = false; schedulePaginate(); });
+for (const ev of ['copy', 'cut', 'dragstart']) document.addEventListener(ev, () => { if (E.id && clearPageSpacers()) schedulePaginate(); }, true);
 docEl.addEventListener('paste', e => {
   const cd = e.clipboardData; if (!cd) return;
   e.preventDefault(); hist.flush();

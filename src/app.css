@@ -299,6 +299,9 @@ button { cursor: pointer; }
 .dc li { margin: 0 0 2pt; }
 .dc li > p { margin: 0; }
 .dc li[data-gap] { list-style-type: none; }
+.dc .pgsp { display: inline-block; width: 100%; height: 0; vertical-align: top; pointer-events: none; user-select: none; }
+.dc tr.pgsp-row, .dc tr.pgsp-row td { background: transparent; pointer-events: none; user-select: none; }
+.dc tr.pgsp-row td { padding: 0; border: 0; height: 0; }
 .dc li > ul, .dc li > ol { margin: 2pt 0 0; }
 .dc a { color: #3f4ff0; text-decoration: underline; }
 .pages.darkpage .dc a { color: #aab6ff; }
