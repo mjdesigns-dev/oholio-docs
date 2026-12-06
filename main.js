@@ -4,7 +4,7 @@
    you save them: double-clicking one opens it here, and Word can open the same file. Also: spelling
    suggestions on right-click, quick printing and PDFs through a small hidden window, and updates from the
    GitHub releases page. */
-const { app, BrowserWindow, protocol, net, session, shell, Menu, dialog, ipcMain, nativeTheme } = require('electron');
+const { app, BrowserWindow, protocol, net, session, shell, Menu, dialog, ipcMain, nativeTheme, systemPreferences } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -118,7 +118,18 @@ async function writeFileAtomic(file, data) {
   await fsp.writeFile(tmp, data);
   try { await fsp.rename(tmp, file); } catch (err) { await fsp.rm(tmp, { force: true }).catch(() => {}); throw err; }
 }
+function safePath(name) { try { return app.getPath(name); } catch (e) { return app.getPath('home'); } }
+/* On a Mac, the save window opens full size (the whole Finder view with the sidebar and folders),
+   not the small version. macOS remembers that choice per app, so it is set before every save. */
+function expandSavePanel() {
+  if (!isMac) return;
+  try {
+    systemPreferences.setUserDefault('NSNavPanelExpandedStateForSaveMode', 'boolean', true);
+    systemPreferences.setUserDefault('NSNavPanelExpandedStateForSaveMode2', 'boolean', true);
+  } catch (e) { /* the small version still works */ }
+}
 ipcMain.handle('save-dialog', async (e, o = {}) => {
+  expandSavePanel();
   const r = await dialog.showSaveDialog(mainWin, { title: o.title || 'Save', defaultPath: o.defaultPath || undefined, filters: o.filters || undefined, buttonLabel: o.buttonLabel || 'Save', properties: ['createDirectory', 'showOverwriteConfirmation'] });
   return r.canceled || !r.filePath ? null : r.filePath;
 });
@@ -153,31 +164,64 @@ ipcMain.on('renderer-ready', () => {
 });
 
 /* ---------- printing and PDFs ----------
-   The page to print is put in a small hidden window of its own, so the print dialog comes up right away
-   instead of the whole app being laid out for printing first. */
-async function htmlWindow(html) {
-  const tmp = path.join(os.tmpdir(), `oholio-docs-print-${process.pid}-${Date.now()}.html`);
-  await fsp.writeFile(tmp, html, 'utf8');
-  const w = new BrowserWindow({ show: false, width: 1000, height: 1300, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
-  const done = () => { if (!w.isDestroyed()) w.destroy(); fsp.rm(tmp, { force: true }).catch(() => {}); };
-  try { await w.loadFile(tmp); } catch (err) { done(); throw err; }
-  return { w, done };
+   Printing happens in a hidden window that is made once, a few seconds after the app opens, and then
+   kept. While you type, the open document is quietly laid out in it, so when you press Print it is
+   already there and the print dialog opens right away. The printers are looked up ahead of time too,
+   since asking the Mac or Windows for printers is the slow part the first time. */
+let printWin = null, printLoaded = null, printChain = Promise.resolve(), printerName = '';
+const PRINT_FILE = () => path.join(os.tmpdir(), `oholio-docs-print-${process.pid}.html`);
+function getPrintWin() {
+  if (printWin && !printWin.isDestroyed()) return printWin;
+  printWin = new BrowserWindow({ show: false, width: 1000, height: 1300, skipTaskbar: true, webPreferences: { sandbox: true, contextIsolation: true, javascript: false, spellcheck: false, backgroundThrottling: false } });
+  printWin.on('closed', () => { printWin = null; printLoaded = null; });
+  printLoaded = null;
+  return printWin;
 }
+function loadForPrint(html) {
+  const job = printChain.then(async () => {
+    const w = getPrintWin();
+    if (printLoaded === html) return w;
+    await fsp.writeFile(PRINT_FILE(), html, 'utf8');
+    await w.loadFile(PRINT_FILE());
+    printLoaded = html;
+    return w;
+  });
+  printChain = job.catch(() => {});
+  return job;
+}
+function warmPrinting() {
+  loadForPrint('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>')
+    .then(w => w.webContents.getPrintersAsync())
+    .then(list => {
+      // Use the computer's default printer by name so printing doesn't have to look it up again.
+      const names = new Set((list || []).map(p => p && p.name).filter(Boolean));
+      if (!isMac || !names.size) return;
+      require('child_process').execFile('/usr/bin/lpstat', ['-d'], { timeout: 5000 }, (err, out) => {
+        const m = !err && /:\s*(\S+)\s*$/.exec(String(out || '').trim());
+        if (m && names.has(m[1])) printerName = m[1];
+      });
+    })
+    .catch(() => {});
+}
+function closePrintWin() { if (printWin && !printWin.isDestroyed()) printWin.destroy(); printWin = null; printLoaded = null; fs.rm(PRINT_FILE(), { force: true }, () => {}); }
+app.on('before-quit', closePrintWin);
+ipcMain.on('print-prepare', (e, html) => { loadForPrint(String(html)).catch(() => {}); });
 ipcMain.handle('print-html', async (e, html) => {
-  let h;
-  try { h = await htmlWindow(String(html)); } catch (err) { return { ok: false, error: friendlyErr(err) }; }
-  return new Promise(res => h.w.webContents.print({ printBackground: true }, (ok, reason) => { h.done(); res({ ok, reason: reason || '' }); }));
+  let w;
+  try { w = await loadForPrint(String(html)); } catch (err) { return { ok: false, error: friendlyErr(err) }; }
+  const go = opts => new Promise(res => w.webContents.print(opts, (ok, reason) => res({ ok, reason: reason || '' })));
+  let r = await go(printerName ? { printBackground: true, deviceName: printerName } : { printBackground: true });
+  if (!r.ok && printerName && /device|printer/i.test(r.reason)) { printerName = ''; r = await go({ printBackground: true }); }
+  return r;
 });
 ipcMain.handle('pdf-html', async (e, html, file, margins) => {
-  let h;
   try {
-    h = await htmlWindow(String(html));
+    const w = await loadForPrint(String(html));
     const m = margins || {};
-    const data = await h.w.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true, margins: { top: +m.top || 0, bottom: +m.bottom || 0, left: +m.left || 0, right: +m.right || 0 } });
+    const data = await w.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true, margins: { top: +m.top || 0, bottom: +m.bottom || 0, left: +m.left || 0, right: +m.right || 0 } });
     await writeFileAtomic(String(file), data);
     return { ok: true };
   } catch (err) { return { ok: false, error: friendlyErr(err) }; }
-  finally { if (h) h.done(); }
 });
 
 /* ---------- the window ---------- */
@@ -210,8 +254,8 @@ function createMainWindow() {
     e.preventDefault();
     flushRenderer().then(() => { allowClose = true; if (mainWin && !mainWin.isDestroyed()) mainWin.close(); });
   });
-  mainWin.on('closed', () => { mainWin = null; rendererReady = false; allowClose = false; });
-  wc.once('did-finish-load', () => { setTimeout(() => checkForUpdates(false), 6000); setInterval(() => checkForUpdates(false), 60 * 60 * 1000); });
+  mainWin.on('closed', () => { mainWin = null; rendererReady = false; allowClose = false; closePrintWin(); });
+  wc.once('did-finish-load', () => { setTimeout(warmPrinting, 2500); setTimeout(() => checkForUpdates(false), 6000); setInterval(() => checkForUpdates(false), 60 * 60 * 1000); });
 }
 /* Before the window closes (or the app quits to update), the page writes any unsaved changes to the file. */
 let allowClose = false;
@@ -255,7 +299,7 @@ function buildMenu() {
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
-ipcMain.on('desk-info', e => { e.returnValue = { version: app.getVersion(), platform: process.platform, downloadPage: DOWNLOAD_PAGE, home: app.getPath('home'), documents: app.getPath('documents') }; });
+ipcMain.on('desk-info', e => { e.returnValue = { version: app.getVersion(), platform: process.platform, downloadPage: DOWNLOAD_PAGE, home: app.getPath('home'), documents: app.getPath('documents'), downloads: safePath('downloads') }; });
 ipcMain.on('open-external', (e, url) => openExternal(url));
 
 /* ---------- updates ----------

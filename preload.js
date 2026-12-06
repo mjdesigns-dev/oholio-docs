@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('oholioDesktop', {
   renameFile: (p, name) => ipcRenderer.invoke('file-rename', String(p), String(name)),
   reveal: p => ipcRenderer.send('reveal', String(p)),
   print: html => ipcRenderer.invoke('print-html', String(html)),
+  preparePrint: html => ipcRenderer.send('print-prepare', String(html)),
+  downloads: info.downloads,
   savePdf: (html, p, margins) => ipcRenderer.invoke('pdf-html', String(html), String(p), margins || {}),
   pathForFile: f => { try { return webUtils.getPathForFile(f) || ''; } catch (e) { return ''; } },
   onOpenPaths: cb => { ipcRenderer.on('open-paths', (e, list) => cb(list)); },

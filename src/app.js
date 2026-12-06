@@ -14,7 +14,7 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const MOD = isMac ? '⌘' : 'Ctrl+';
 const inFrame = (() => { try { return window.top !== window; } catch (e) { return true; } })();
 const exec = (c, v = null) => { try { return document.execCommand(c, false, v); } catch (e) { return false; } };
-const FILE_IC = `<svg class="file-ic" viewBox="0 0 32 32" aria-hidden="true"><path d="M8.5 3.5h10l6.5 6.5v17a2 2 0 0 1-2 2H8.5a2 2 0 0 1-2-2v-21.5a2 2 0 0 1 2-2z" fill="var(--panel)" stroke="var(--line-2)" stroke-width="1.2"/><path d="M18.5 3.5v6.5h6.5" fill="none" stroke="var(--line-2)" stroke-width="1.2" stroke-linejoin="round"/><rect x="10" y="14" width="11" height="2" rx="1" fill="#5465ff"/><rect x="10" y="18.5" width="11" height="2" rx="1" fill="#9bb1ff"/><rect x="10" y="23" width="7" height="2" rx="1" fill="#bfd7ff"/></svg>`;
+const FILE_IC = `<svg class="file-ic" viewBox="0 0 32 32" aria-hidden="true"><path d="M8.5 3.5h10l6.5 6.5v17a2 2 0 0 1-2 2H8.5a2 2 0 0 1-2-2v-21.5a2 2 0 0 1 2-2z" fill="var(--panel)" stroke="var(--line-2)" stroke-width="1.2"/><path d="M18.5 3.5v6.5h6.5" fill="none" stroke="var(--line-2)" stroke-width="1.2" stroke-linejoin="round"/><rect x="10" y="14" width="11" height="2" rx="1" fill="#0a8a96"/><rect x="10" y="18.5" width="11" height="2" rx="1" fill="#5fd3c6"/><rect x="10" y="23" width="7" height="2" rx="1" fill="#b2ece4"/></svg>`;
 
 /* ---------- constants ---------- */
 const SIZES = { letter: [816, 1056, 'Letter', '8.5 × 11 in'], legal: [816, 1344, 'Legal', '8.5 × 14 in'], a4: [794, 1123, 'A4', '8.27 × 11.69 in'], a5: [559, 794, 'A5', '5.83 × 8.27 in'], executive: [696, 1008, 'Executive', '7.25 × 10.5 in'] };
@@ -487,6 +487,7 @@ function openDoc(id) {
   hist.reset();
   setSaveState(DESK ? deskState() : 'saved');
   autoZoom(); paginate();
+  schedulePrintPrep(1200);
   canvasEl.scrollTop = 0;
   const first = docEl.querySelector('p,h1,h2,h3,li,td') || docEl.firstElementChild;
   if (first) placeCaret(first, 0);
@@ -503,10 +504,17 @@ function setSaveState(s) {
     : s === 'error' ? `<button class="save-link" data-cmd="save">${ic('info')}<span>Couldn’t save · Try again</span></button>`
     : `${ic('info')}<span>Not saved</span>`;
 }
+/* Keep the print window up to date in the background so Print opens right away */
+let printPrepTimer = null;
+function schedulePrintPrep(ms = 2500) {
+  if (!DESK || !DESK.preparePrint) return;
+  clearTimeout(printPrepTimer);
+  printPrepTimer = setTimeout(() => { if (E.id) { try { DESK.preparePrint(printHTML()); } catch (e) { /* print still works without it */ } } }, ms);
+}
 function deskState() { if (!E.meta || !E.meta.path) return 'nofile'; if (FILEQ.rev === FILEQ.savedRev) return 'saved'; return prefs.autosave ? 'saving' : 'unsaved'; }
 function scheduleSave() {
   if (!E.id) return;
-  if (DESK) { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700); markFileDirty(); return; }
+  if (DESK) { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700); markFileDirty(); schedulePrintPrep(); return; }
   if (!prefs.autosave) { setSaveState('unsaved'); return; }
   setSaveState('saving'); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700);
 }
@@ -546,7 +554,8 @@ function folderLabel(p) {
 }
 async function askSavePath(name, ext, purpose) {
   const filters = { docx: [{ name: 'Word Document', extensions: ['docx'] }], pdf: [{ name: 'PDF', extensions: ['pdf'] }], png: [{ name: 'PNG Picture', extensions: ['png'] }], html: [{ name: 'Web Page', extensions: ['html'] }], txt: [{ name: 'Plain Text', extensions: ['txt'] }] }[ext];
-  const startDir = (E.meta && E.meta.path && dirOf(E.meta.path)) || prefs.lastDir || DESK.documents || '';
+  // Every save starts in Downloads; the full Finder (or File Explorer) window lets you pick any other folder.
+  const startDir = DESK.downloads || DESK.documents || '';
   let p = await DESK.saveDialog({ title: purpose || 'Save', defaultPath: joinPath(startDir, safeName(name) + '.' + ext), filters, buttonLabel: purpose === 'New document' ? 'Create' : 'Save' });
   if (!p) return null;
   if (!new RegExp('\\.' + ext + '$', 'i').test(p)) p += '.' + ext;
@@ -2150,7 +2159,7 @@ async function exportDoc(kind) {
 let pageCssCache = null;
 function pageCssText() {
   if (pageCssCache) return pageCssCache;
-  let out = ':root,.pg-shot{--page:#fff;--page-ink:#1b1c22;--page-accent:#2b37b8;--page-muted:#5d6070;--page-line:#d3d6e0;--page-th:#f1f3ff;--primary:#5465ff}';
+  let out = ':root,.pg-shot{--page:#fff;--page-ink:#1b1c22;--page-accent:#2b37b8;--page-muted:#5d6070;--page-line:#d3d6e0;--page-th:#f1f3ff;--primary:#0a8a96}';
   for (const sh of document.styleSheets) {
     let rules; try { rules = sh.cssRules; } catch (e) { continue; }
     for (const r of rules) {
