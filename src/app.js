@@ -14,7 +14,7 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const MOD = isMac ? '⌘' : 'Ctrl+';
 const inFrame = (() => { try { return window.top !== window; } catch (e) { return true; } })();
 const exec = (c, v = null) => { try { return document.execCommand(c, false, v); } catch (e) { return false; } };
-const FILE_IC = `<svg class="file-ic" viewBox="0 0 32 32" aria-hidden="true"><path d="M8.5 3.5h10l6.5 6.5v17a2 2 0 0 1-2 2H8.5a2 2 0 0 1-2-2v-21.5a2 2 0 0 1 2-2z" fill="var(--panel)" stroke="var(--line-2)" stroke-width="1.2"/><path d="M18.5 3.5v6.5h6.5" fill="none" stroke="var(--line-2)" stroke-width="1.2" stroke-linejoin="round"/><rect x="10" y="14" width="11" height="2" rx="1" fill="#0a8a96"/><rect x="10" y="18.5" width="11" height="2" rx="1" fill="#5fd3c6"/><rect x="10" y="23" width="7" height="2" rx="1" fill="#b2ece4"/></svg>`;
+const FILE_IC = `<svg class="file-ic" viewBox="0 0 32 32" aria-hidden="true"><path d="M8.5 3.5h10l6.5 6.5v17a2 2 0 0 1-2 2H8.5a2 2 0 0 1-2-2v-21.5a2 2 0 0 1 2-2z" fill="var(--panel)" stroke="var(--line-2)" stroke-width="1.2"/><path d="M18.5 3.5v6.5h6.5" fill="none" stroke="var(--line-2)" stroke-width="1.2" stroke-linejoin="round"/><rect x="10" y="14" width="11" height="2" rx="1" fill="#14b39d"/><rect x="10" y="18.5" width="11" height="2" rx="1" fill="#5ff0dc"/><rect x="10" y="23" width="7" height="2" rx="1" fill="#b5f8ee"/></svg>`;
 
 /* ---------- constants ---------- */
 const SIZES = { letter: [816, 1056, 'Letter', '8.5 × 11 in'], legal: [816, 1344, 'Legal', '8.5 × 14 in'], a4: [794, 1123, 'A4', '8.27 × 11.69 in'], a5: [559, 794, 'A5', '5.83 × 8.27 in'], executive: [696, 1008, 'Executive', '7.25 × 10.5 in'] };
