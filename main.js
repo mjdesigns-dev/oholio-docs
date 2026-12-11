@@ -229,12 +229,16 @@ function createMainWindow() {
   mainWin = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 600, show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0d0e12' : '#f4f5f8', title: 'Oholio Docs', icon: ICON, autoHideMenuBar: !isMac,
+    // Mac: no separate title bar; the close, minimize and zoom buttons sit at the top of the app's own menu
+    ...(isMac ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 18 } } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true }
   });
   mainWin.once('ready-to-show', () => { mainWin.maximize(); mainWin.show(); });
   mainWin.loadURL('app://oholio/index.html');
 
   const wc = mainWin.webContents;
+  mainWin.on('enter-full-screen', () => wc.send('fullscreen', true));
+  mainWin.on('leave-full-screen', () => wc.send('fullscreen', false));
   wc.setWindowOpenHandler(({ url }) => { openExternal(url); return { action: 'deny' }; });
   // Never navigate away from the app (for example when a file is dropped outside the page).
   wc.on('will-navigate', (e, url) => { if (!url.startsWith('app://')) { e.preventDefault(); openExternal(url); } });

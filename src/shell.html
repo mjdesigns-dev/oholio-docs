@@ -13,24 +13,24 @@
 <!-- ================= START SCREEN ================= -->
 <section id="home" class="home">
   <nav class="rail" aria-label="Main">
-    <div class="rail-me" title="Micah Still"><span class="avatar">MS</span><span class="rail-name">Micah Still</span></div>
-    <button class="rail-btn on" data-view="home"><i data-ic="house"></i><span>Home</span></button>
-    <button class="rail-btn" data-act="new"><i data-ic="file-plus"></i><span>New</span></button>
-    <button class="rail-btn" data-view="recents"><i data-ic="clock"></i><span>Recents</span></button>
-    <button class="rail-btn" data-view="favorites"><i data-ic="star"></i><span>Favorites</span></button>
-    <button class="rail-btn" data-act="open"><i data-ic="folder-open"></i><span>Open</span></button>
-    <span class="rail-ver" id="appVer" hidden></span>
+    <button class="rail-logo" data-view="home" title="Oholio Docs" aria-label="Oholio Docs home"><img data-logo alt=""></button>
+    <button class="rail-new" data-act="new" title="New document" aria-label="New document"><i data-ic="plus"></i></button>
+    <div class="rail-nav">
+      <button class="rail-btn on" data-view="home" title="Home" aria-label="Home"><i data-ic="layout-grid"></i></button>
+      <button class="rail-btn" data-view="recents" title="Recents" aria-label="Recents"><i data-ic="clock"></i></button>
+      <button class="rail-btn" data-view="favorites" title="Favorites" aria-label="Favorites"><i data-ic="star"></i></button>
+      <button class="rail-btn" data-act="open" title="Open a file" aria-label="Open a file"><i data-ic="folder-open"></i></button>
+    </div>
+    <div class="rail-foot">
+      <button class="rail-btn" id="railTheme" data-act="theme-toggle" title="Switch to light mode" aria-label="Switch to light mode"><i data-ic="sun"></i></button>
+      <button class="rail-btn" data-act="settings" title="Settings" aria-label="Settings"><i data-ic="settings"></i></button>
+    </div>
   </nav>
   <div class="home-main">
     <header class="home-top">
-      <div class="brand"><img class="logo" src="@@LOGO@@" alt=""><span class="wordmark"><b>Oholio</b> Docs</span></div>
+      <div class="brand"><img class="logo" data-logo alt=""><span class="wordmark"><b>Oholio</b> Docs</span></div>
       <label class="search"><i data-ic="search"></i><input id="homeSearch" type="search" placeholder="Search your documents" autocomplete="off" aria-label="Search your documents"></label>
       <div class="home-actions">
-        <div class="theme-seg" role="group" aria-label="Appearance">
-          <button data-theme-set="light" title="Light mode" aria-label="Light mode"><i data-ic="sun"></i></button>
-          <button data-theme-set="dark" title="Dark mode" aria-label="Dark mode"><i data-ic="moon"></i></button>
-          <button data-theme-set="system" title="Match my computer" aria-label="Match my computer"><i data-ic="monitor"></i></button>
-        </div>
         <button class="btn btn-primary" data-act="new"><i data-ic="plus"></i><span>New document</span></button>
       </div>
     </header>
@@ -71,7 +71,7 @@
 <section id="editor" class="editor" hidden>
   <header class="titlebar">
     <div class="tb-left">
-      <button class="tb-brand" data-act="home" title="Back to Home"><img class="logo" src="@@LOGO@@" alt="Home"><span class="wordmark"><b>Oholio</b> Docs</span></button>
+      <button class="tb-brand" data-act="home" title="Back to Home"><img class="logo" data-logo alt="Home"><span class="wordmark"><b>Oholio</b> Docs</span></button>
       <span class="tb-sep hide-sm"></span>
       <label class="autosave hide-sm" title="Save changes automatically"><span>AutoSave</span><input type="checkbox" id="autosave" checked><span class="switch"></span></label>
       <button class="icon-btn hide-sm" data-cmd="save" title="Save"><i data-ic="save"></i></button>

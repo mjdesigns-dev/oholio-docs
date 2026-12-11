@@ -34,5 +34,6 @@ contextBridge.exposeInMainWorld('oholioDesktop', {
   openExternal: url => ipcRenderer.send('open-external', String(url)),
   onUpdate: cb => { ipcRenderer.on('update', (e, u) => cb(u)); },
   onMenu: cb => { ipcRenderer.on('menu', (e, cmd) => cb(String(cmd))); },
+  onFullscreen: cb => { ipcRenderer.on('fullscreen', (e, on) => cb(!!on)); },
   onStoreError: cb => { ipcRenderer.on('store-error', (e, msg) => cb(String(msg))); },
 });

@@ -183,6 +183,8 @@ function relTime(ts) {
    The viewer may put its own data-theme on the page. Oholio Docs never touches that
    attribute: the person's own choice lives in data-oh-theme, so the two can't fight. */
 const root = document.documentElement;
+const LOGO = '@@LOGO@@';   // the app icon, kept once and shown wherever the logo appears
+document.querySelectorAll('img[data-logo]').forEach(i => { i.src = LOGO; });
 function isDark() {
   const o = root.getAttribute('data-oh-theme'); if (o) return o === 'dark';
   const a = root.getAttribute('data-theme'); if (a === 'dark' || a === 'light') return a === 'dark';
@@ -191,6 +193,8 @@ function isDark() {
 function themeIcons() {
   $$('[data-theme-set]').forEach(b => b.classList.toggle('on', b.dataset.themeSet === prefs.theme));
   const tb = $('#themeBtn'); if (tb) tb.innerHTML = ic(isDark() ? 'moon' : 'sun');
+  const rt = $('#railTheme');
+  if (rt) { const t = isDark() ? 'Switch to light mode' : 'Switch to dark mode'; rt.innerHTML = ic(isDark() ? 'sun' : 'moon'); rt.title = t; rt.setAttribute('aria-label', t); }
 }
 function applyTheme() {
   const t = prefs.theme, want = t === 'light' || t === 'dark' ? t : null;
@@ -677,8 +681,202 @@ async function docxToDoc(buf) {
     return { html: sanitize(html, true) || '<p><br></p>', ink: validInk(j.ink), comments: validComments(j.comments), settings: validSettings(j.settings || {}), exact: true };
   }
   const m = await loadMammoth();
-  const res = await m.convertToHtml({ arrayBuffer: buf.slice(0) }, { styleMap: MAMMOTH_STYLES });
-  return { html: sanitize(res.value) || '<p><br></p>', ink: [], comments: [], settings: settingsFromDocx(docXml), exact: false };
+  let layout = null, input = buf.slice(0);
+  try { layout = await wordLayout(zip); if (layout) input = await zip.generateAsync({ type: 'arraybuffer' }); } catch (e) { layout = null; input = buf.slice(0); }
+  const res = await m.convertToHtml({ arrayBuffer: input }, { styleMap: MAMMOTH_STYLES });
+  let html = sanitize(res.value);
+  if (layout) { try { html = applyWordLayout(html, layout); } catch (e) { html = html.replace(/\uE000\d+\uE001/g, ''); } }
+  return { html: html || '<p><br></p>', ink: [], comments: [], settings: settingsFromDocx(docXml), exact: false };
+}
+
+/* ---------- Word files made in Word: numbering, spacing, alignment and fonts ----------
+   The converter keeps a Word file's words, headings and lists, but not list numbers that carry on past
+   other paragraphs (so 1. 2. 3. came out as 1. 1. 1.), the space around paragraphs, line spacing,
+   alignment, indents or fonts. So every paragraph gets a small invisible tag before converting, and
+   those details are read from the file and put back on the matching paragraph afterwards. */
+const WNS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const MK_A = '\uE000', MK_B = '\uE001';
+// How tall Word's "single" line spacing is for a font, as a multiple of the font size
+const LINE_FACTOR = { 'times new roman': 1.15, times: 1.15, arial: 1.15, helvetica: 1.15, 'helvetica neue': 1.19, calibri: 1.22, 'calibri light': 1.22, cambria: 1.17, aptos: 1.22, georgia: 1.14, garamond: 1.12, verdana: 1.22, tahoma: 1.21, 'segoe ui': 1.33, 'century gothic': 1.23, 'trebuchet ms': 1.16, 'courier new': 1.13, 'book antiqua': 1.17, 'palatino linotype': 1.14, palatino: 1.14, avenir: 1.37, 'avenir next': 1.37, 'gill sans': 1.15, futura: 1.33, 'open sans': 1.36, lato: 1.2, montserrat: 1.22, inter: 1.21 };
+const lineFactor = fam => LINE_FACTOR[String(fam || '').toLowerCase().split(',')[0].replace(/["']/g, '').trim()] || 1.15;
+async function wordLayout(zip) {
+  const xmlOf = async n => { const f = zip.file(n); return f ? new DOMParser().parseFromString(await f.async('string'), 'application/xml') : null; };
+  const doc = await xmlOf('word/document.xml'); if (!doc || doc.getElementsByTagName('parsererror').length) return null;
+  const sty = await xmlOf('word/styles.xml'), numx = await xmlOf('word/numbering.xml'), theme = await xmlOf('word/theme/theme1.xml');
+  const kids = (el, n) => el ? [...el.children].filter(c => c.localName === n && c.namespaceURI === WNS) : [];
+  const kid = (el, n) => kids(el, n)[0] || null;
+  const at = (el, n) => el && el.hasAttributeNS(WNS, n) ? el.getAttributeNS(WNS, n) : null;
+  const on = el => !!el && !/^(0|false|off)$/i.test(at(el, 'val') || '');
+  // theme fonts (Word's "Body" and "Headings" fonts)
+  const thFont = {};
+  if (theme) { const A = 'http://schemas.openxmlformats.org/drawingml/2006/main'; for (const [k, tag] of [['minor', 'minorFont'], ['major', 'majorFont']]) { const f = theme.getElementsByTagNameNS(A, tag)[0], lat = f && f.getElementsByTagNameNS(A, 'latin')[0]; if (lat && lat.getAttribute('typeface')) thFont[k] = lat.getAttribute('typeface'); } }
+  const fontOf = rf => { if (!rf) return null; const a = at(rf, 'ascii') || at(rf, 'hAnsi'); if (a) return a; const t = at(rf, 'asciiTheme') || at(rf, 'hAnsiTheme'); return t ? (/^major/.test(t) ? thFont.major : thFont.minor) || null : null; };
+  // styles
+  const styles = {}, numStyles = {}; let defStyle = null;
+  const dd = sty && kid(sty.documentElement, 'docDefaults');
+  const defP = kid(kid(dd, 'pPrDefault'), 'pPr'), defR = kid(kid(dd, 'rPrDefault'), 'rPr');
+  if (sty) for (const st of kids(sty.documentElement, 'style')) {
+    const type = at(st, 'type'), id = at(st, 'styleId');
+    if (type === 'numbering') { const np = kid(kid(st, 'pPr'), 'numPr'); if (np) numStyles[id] = at(kid(np, 'numId'), 'val'); continue; }
+    if (type !== 'paragraph') continue;
+    styles[id] = { id, based: at(kid(st, 'basedOn'), 'val'), pPr: kid(st, 'pPr'), rPr: kid(st, 'rPr') };
+    if (/^(1|true|on)$/i.test(at(st, 'default') || '')) defStyle = id;
+  }
+  const chain = id => { const out = [], seen = new Set(); while (id && styles[id] && !seen.has(id)) { seen.add(id); out.unshift(styles[id]); id = styles[id].based; } return out; };
+  // numbering definitions
+  const abs = {}, nums = {};
+  const lvlOf = l => { const d = kid(kid(l, 'pPr'), 'ind'); return { start: kid(l, 'start') ? +at(kid(l, 'start'), 'val') : 1, fmt: at(kid(l, 'numFmt'), 'val') || 'decimal', text: at(kid(l, 'lvlText'), 'val') || '', restart: kid(l, 'lvlRestart') ? +at(kid(l, 'lvlRestart'), 'val') : null, left: d ? +(at(d, 'left') ?? at(d, 'start') ?? NaN) : NaN }; };
+  if (numx) {
+    for (const a of kids(numx.documentElement, 'abstractNum')) { const lv = {}; for (const l of kids(a, 'lvl')) lv[+at(l, 'ilvl')] = lvlOf(l); abs[at(a, 'abstractNumId')] = { lv, link: at(kid(a, 'numStyleLink'), 'val') }; }
+    for (const n of kids(numx.documentElement, 'num')) {
+      const ov = {};
+      for (const o of kids(n, 'lvlOverride')) { const so = kid(o, 'startOverride'), l = kid(o, 'lvl'); ov[+at(o, 'ilvl')] = { start: so ? +at(so, 'val') : null, lvl: l ? lvlOf(l) : null }; }
+      nums[at(n, 'numId')] = { abs: at(kid(n, 'abstractNumId'), 'val'), ov };
+    }
+  }
+  const absOf = numId => { const n = nums[numId]; if (!n) return null; let a = n.abs; for (let i = 0; i < 4; i++) { const A = abs[a], ln = A && A.link && numStyles[A.link]; if (ln && nums[ln] && nums[ln].abs !== a) a = nums[ln].abs; else break; } return a; };
+  // every paragraph, in order
+  const paras = [];
+  const ps = [...doc.getElementsByTagNameNS(WNS, 'p')];
+  ps.forEach((p, i) => {
+    const pPr = kid(p, 'pPr'), sid = at(kid(pPr, 'pStyle'), 'val') || defStyle, ch = chain(sid);
+    const P = { i, style: sid, sp: {}, jc: null, ctx: false, ind: {}, dLeft: null, numPr: null, sz: null, font: null, box: null };
+    for (const L of [defP, ...ch.map(c => c.pPr), pPr]) {
+      if (!L) continue;
+      if (L === pPr) { const d = kid(L, 'ind'); const v = d && (at(d, 'left') ?? at(d, 'start')); if (v != null) P.dLeft = +v; }
+      const sp = kid(L, 'spacing'); if (sp) for (const k of ['before', 'after', 'line', 'lineRule', 'beforeAutospacing', 'afterAutospacing']) { const v = at(sp, k); if (v != null) P.sp[k] = v; }
+      const j = kid(L, 'jc'); if (j) P.jc = at(j, 'val');
+      const c = kid(L, 'contextualSpacing'); if (c) P.ctx = on(c);
+      const d = kid(L, 'ind'); if (d) for (const k of ['left', 'start', 'right', 'end', 'firstLine', 'hanging']) { const v = at(d, k); if (v != null) P.ind[k] = +v; }
+      const np = kid(L, 'numPr'); if (np) { const id = at(kid(np, 'numId'), 'val'), lv = at(kid(np, 'ilvl'), 'val'); P.numPr = { id: id != null ? id : (P.numPr && P.numPr.id), lvl: lv != null ? +lv : (P.numPr ? P.numPr.lvl : 0) }; }
+    }
+    for (const L of [defR, ...ch.map(c => c.rPr)]) { if (!L) continue; const z = kid(L, 'sz'); if (z) P.sz = +at(z, 'val') / 2; const f = fontOf(kid(L, 'rFonts')); if (f) P.font = f; }
+    const r1 = [...p.getElementsByTagNameNS(WNS, 'r')].find(r => [...r.getElementsByTagNameNS(WNS, 't')].some(t => t.textContent.trim()));
+    if (r1) { const rp = kid(r1, 'rPr'); const z = kid(rp, 'sz'); if (z) P.sz = +at(z, 'val') / 2; const f = fontOf(kid(rp, 'rFonts')); if (f) P.font = f; }
+    for (let a = p.parentNode; a && a.nodeType === 1; a = a.parentNode) if (a.namespaceURI === WNS && /^(tc|body|txbxContent|footnote|endnote|hdr|ftr)$/.test(a.localName)) { P.box = a; break; }
+    paras.push(P);
+    // the tag that finds this paragraph again after converting
+    const r = doc.createElementNS(WNS, 'w:r'), t = doc.createElementNS(WNS, 'w:t');
+    t.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve'); t.textContent = MK_A + i + MK_B; r.appendChild(t);
+    if (pPr) pPr.after(r); else p.insertBefore(r, p.firstChild);
+  });
+  // list numbers, counted the way Word counts them (lists that share a definition carry on)
+  const counters = {};
+  for (const P of paras) {
+    const id = P.numPr && P.numPr.id; if (!id || id === '0' || !nums[id]) continue;
+    const a = absOf(id), A = abs[a]; if (!A) continue;
+    const lvl = Math.max(0, Math.min(8, P.numPr.lvl || 0)), N = nums[id];
+    const C = counters[a] || (counters[a] = { v: [], seen: new Set() });
+    if (!C.seen.has(id)) { C.seen.add(id); for (const [l, o] of Object.entries(N.ov)) if (o.start != null) C.v[+l] = o.start - 1; }
+    const L = (N.ov[lvl] && N.ov[lvl].lvl) || A.lv[lvl] || { start: 1, fmt: 'decimal', text: '%' + (lvl + 1) + '.' };
+    if (C.v[lvl] == null) C.v[lvl] = (L.start == null ? 1 : L.start) - 1;
+    C.v[lvl]++;
+    for (let d = lvl + 1; d < 9; d++) { const Ld = A.lv[d]; if (!Ld || Ld.restart !== 0) C.v[d] = null; }
+    // where the text starts: the paragraph's own indent, else the list level's, else its style's
+    const left = P.dLeft != null ? P.dLeft : !isNaN(L.left) ? L.left : (P.ind.left != null ? P.ind.left : P.ind.start);
+    P.num = { n: C.v[lvl], fmt: L.fmt, text: L.text, left: left != null && !isNaN(left) ? left : null };
+  }
+  // space around paragraphs. In Word the space after one paragraph and the space before the next add up
+  // (a web page would only keep the bigger one), so the space before is moved onto the paragraph above.
+  paras.forEach((P, i) => {
+    const prev = paras[i - 1], next = paras[i + 1];
+    let b = /^(1|true|on)$/i.test(P.sp.beforeAutospacing || '') ? 14 : (+P.sp.before || 0) / 20;
+    let a = /^(1|true|on)$/i.test(P.sp.afterAutospacing || '') ? 14 : (+P.sp.after || 0) / 20;
+    if (P.ctx && prev && prev.style === P.style) b = 0;
+    if (P.ctx && next && next.style === P.style) a = 0;
+    P.mt = b; P.mb = a;
+  });
+  for (let i = 0; i < paras.length - 1; i++) { const P = paras[i], Q = paras[i + 1]; if (P.box === Q.box && Q.mt) { P.mb += Q.mt; Q.mt = 0; } }
+  zip.file('word/document.xml', new XMLSerializer().serializeToString(doc));
+  return { paras };
+}
+const WORD_ORD = { decimal: 'decimal', decimalZero: 'decimal', lowerLetter: 'lower-alpha', upperLetter: 'upper-alpha', lowerRoman: 'lower-roman', upperRoman: 'upper-roman' };
+function wordListKind(num, ordered) {
+  if (!num) return null;
+  if (ordered) { const k = WORD_ORD[num.fmt] || 'decimal'; return k === 'decimal' && /\)\s*$/.test(num.text) && !/\(/.test(num.text) ? 'decimal-paren' : k; }
+  const c = (num.text || '').trim();
+  if (c === 'o' || c === '◦' || c === '○') return 'circle';
+  if (/^[§\uF0A7▪■□\uF0FC]$/.test(c)) return c === '\uF0FC' ? 'check' : 'square';
+  if (/^[-–—]$/.test(c)) return 'dash';
+  if (/^[✓✔]$/.test(c)) return 'check';
+  if (/^[➢➤>\uF0D8]$/.test(c)) return 'arrow';
+  return 'disc';
+}
+function applyWordLayout(html, L) {
+  const t = document.createElement('template'); t.innerHTML = html;
+  const root = t.content, info = new Map();
+  const re = new RegExp(MK_A + '(\\d+)' + MK_B, 'g');
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), hits = [];
+  let n; while ((n = tw.nextNode())) if (n.data.indexOf(MK_A) >= 0) hits.push(n);
+  for (const node of hits) {
+    let first = null;
+    node.data = node.data.replace(re, (m, id) => { if (first == null) first = +id; return ''; });
+    const P = first != null && L.paras[first]; if (!P) continue;
+    const blk = node.parentElement && node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li');
+    if (blk && !info.has(blk)) info.set(blk, P);
+    if (!node.data) node.remove();
+  }
+  const r3 = v => +v.toFixed(3);
+  for (const list of root.querySelectorAll('ol,ul')) { list.style.marginTop = '0pt'; list.style.marginBottom = '0pt'; }
+  const SERIF = /times|georgia|garamond|cambria|palatino|book antiqua|baskerville|didot|century schoolbook|minion|caslon|bodoni|serif/i;
+  for (const [blk, P] of info) {
+    const isLi = blk.tagName === 'LI', plain = isLi || (blk.tagName === 'P' && !blk.className);
+    const own = [...blk.childNodes].filter(c => !(c.nodeType === 1 && /^(UL|OL)$/.test(c.tagName)));
+    if (!own.some(c => c.nodeType === 3 ? c.data.trim() : c.nodeType === 1 && (c.textContent.trim() || c.querySelector('img,br') || /^(IMG|BR)$/.test(c.tagName)))) {
+      const br = document.createElement('br'); const sub = [...blk.children].find(c => /^(UL|OL)$/.test(c.tagName));
+      if (!(isLi && sub && !own.length)) blk.insertBefore(br, sub || null);   // a blank line in Word stays a blank line
+    }
+    const st = blk.style;
+    // fonts (for ordinary paragraphs and list items; headings and titles keep the Oholio style)
+    let fam = 'Times New Roman';
+    if (plain && P.font) { fam = P.font; if (!/^times new roman$/i.test(P.font)) st.fontFamily = `"${P.font.replace(/"/g, '')}", ${SERIF.test(P.font) ? '"Times New Roman", serif' : 'Helvetica, Arial, sans-serif'}`; }
+    if (plain && P.sz && Math.abs(P.sz - 12) > 0.01) st.fontSize = P.sz + 'pt';
+    st.marginTop = r3(P.mt) + 'pt'; st.marginBottom = r3(P.mb) + 'pt';
+    // a list item with a deeper list inside: its space after goes between its own line and the deeper list
+    const subList = isLi && [...blk.children].find(c => /^(UL|OL)$/.test(c.tagName));
+    if (subList) { subList.style.marginTop = r3(P.mb) + 'pt'; st.marginBottom = '0pt'; }
+    const line = P.sp.line != null ? +P.sp.line : 240, rule = P.sp.lineRule || 'auto';
+    if (rule === 'exact') st.lineHeight = r3(line / 20) + 'pt';
+    else if (rule === 'atLeast') st.lineHeight = `max(${r3(line / 20)}pt, ${lineFactor(fam)}em)`;
+    else { const v = r3(line / 240 * lineFactor(fam)); if (Math.abs(v - 1.15) > 0.004 || /^H/.test(blk.tagName) || blk.className) st.lineHeight = String(v); }
+    const jc = { center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify', lowKashida: 'justify', mediumKashida: 'justify', highKashida: 'justify' }[P.jc];
+    if (jc) st.textAlign = jc;
+    if (!isLi) {
+      const left = P.ind.left != null ? P.ind.left : P.ind.start, right = P.ind.right != null ? P.ind.right : P.ind.end;
+      if (left) st.marginLeft = r3(left / 15) + 'px';
+      if (right) st.marginRight = r3(right / 15) + 'px';
+      if (P.ind.hanging) st.textIndent = -r3(P.ind.hanging / 15) + 'px'; else if (P.ind.firstLine) st.textIndent = r3(P.ind.firstLine / 15) + 'px';
+    }
+    if (isLi && P.num) blk.__num = P.num;
+  }
+  // lists: the right kind of number or bullet, and numbers that carry on from the list before
+  for (const list of [...root.querySelectorAll('ol,ul')]) {
+    const items = () => [...list.children].filter(c => c.tagName === 'LI');
+    const firstNum = items().map(li => li.__num).find(Boolean);
+    const kind = wordListKind(firstNum, list.tagName === 'OL');
+    if (kind && LIST_CSS[kind]) list.style.listStyleType = LIST_CSS[kind];
+    // the list's indent, as in Word (measured from the list it sits in)
+    if (firstNum && firstNum.left != null) {
+      const parentLi = list.parentElement && list.parentElement.closest('li');
+      const pNum = parentLi && (parentLi.__num || [...parentLi.parentElement.children].map(x => x.__num).find(Boolean));
+      const base = pNum && pNum.left != null ? pNum.left : 0;
+      list.style.paddingLeft = Math.max(16, r3((firstNum.left - base) / 15)) + 'px';
+    }
+    if (list.tagName !== 'OL' || !firstNum) continue;
+    if (firstNum.n !== 1) list.setAttribute('start', firstNum.n);
+    // if Word restarted or skipped numbers part way through, split the list there
+    let expect = null, cur = list;
+    for (const li of items()) {
+      const num = li.__num; if (!num) continue;
+      if (expect != null && num.n !== expect && li.previousElementSibling) {
+        const nl = cur.cloneNode(false); nl.removeAttribute('start'); if (num.n !== 1) nl.setAttribute('start', num.n);
+        cur.after(nl); let x = li; while (x) { const nx = x.nextElementSibling; nl.appendChild(x); x = nx; } cur = nl;
+      }
+      expect = num.n + 1;
+    }
+  }
+  const div = document.createElement('div'); div.appendChild(root);
+  return div.innerHTML.replace(/\uE000\d+\uE001/g, '');
 }
 async function openPath(p) {
   if (!DESK) return null;
@@ -1161,6 +1359,8 @@ function setStyle(name) {
     }
     el.removeAttribute('class');
     if (st[1]) el.className = st[1];
+    el.style.marginTop = ''; el.style.marginBottom = ''; el.style.lineHeight = '';
+    if (!el.getAttribute('style')) el.removeAttribute('style');
   }
   setBoundary(b0, map);
 }
@@ -1201,8 +1401,69 @@ function changeCase(mode) {
   for (const s of segs) { const len = s.e - s.s; s.n.replaceData(s.s, len, out.slice(k, k + len)); k += len; }
   setBoundary(b0);
 }
-function lineSpacing(v) { for (const b of selBlocks()) { b.style.lineHeight = v; } }
-function currentLineSpacing() { const el = selStartEl(); const b = el && closestIn(el, BLOCK_SEL); return b && b.style.lineHeight ? b.style.lineHeight : '1.15'; }
+/* Line spacing works in Word's terms: "Single" (1.0) is the font's natural line, about 1.15 times its size */
+const blockFactor = b => lineFactor(getComputedStyle(b).fontFamily);
+function readLine(b) {
+  const lh = b.style.lineHeight || '';
+  if (/^max\(/.test(lh)) { const m = lh.match(/([\d.]+)pt/); return { kind: 'least', pt: m ? +m[1] : 12 }; }
+  if (/pt$/.test(lh)) return { kind: 'exact', pt: parseFloat(lh) };
+  if (/px$/.test(lh)) return { kind: 'exact', pt: +(parseFloat(lh) * 0.75).toFixed(1) };
+  const cs = getComputedStyle(b), px = parseFloat(cs.lineHeight), fs = parseFloat(cs.fontSize);
+  return { kind: 'mult', v: px && fs ? +(px / fs / blockFactor(b)).toFixed(2) : 1 };
+}
+function setLine(b, L) {
+  if (L.kind === 'mult') b.style.lineHeight = String(+(L.v * blockFactor(b)).toFixed(3));
+  else if (L.kind === 'exact') b.style.lineHeight = L.pt + 'pt';
+  else b.style.lineHeight = `max(${L.pt}pt, ${blockFactor(b)}em)`;
+}
+const marginPt = (b, side) => { const cs = getComputedStyle(b); const px = side === 'top' && b.dataset.push ? (parseFloat(b.dataset.omt) || 0) : parseFloat(side === 'top' ? cs.marginTop : cs.marginBottom); return +((px || 0) * 0.75).toFixed(1); };
+const curBlock = () => { const el = selStartEl(); return el && closestIn(el, BLOCK_SEL); };
+function lineSpacing(v) { for (const b of selBlocks()) setLine(b, { kind: 'mult', v }); }
+function spacingMenu(anchor) {
+  const b = curBlock(), L = b ? readLine(b) : { kind: 'mult', v: 1 };
+  const before = b ? marginPt(b, 'top') : 0, after = b ? marginPt(b, 'bottom') : 8;
+  openMenu(anchor, [
+    { head: 'Line spacing' },
+    ...[1, 1.15, 1.5, 2, 2.5, 3].map(v => ({ label: v % 1 ? String(v) : v.toFixed(1), check: L.kind === 'mult' && Math.abs(L.v - v) < 0.03, act: docCmd(() => lineSpacing(v)) })),
+    { label: 'Line Spacing Options…', icon: 'sliders-horizontal', act: paragraphDialog },
+    { sep: true },
+    { label: before > 0 ? 'Remove Space Before Paragraph' : 'Add Space Before Paragraph', icon: 'arrow-up-to-line', act: docCmd(() => { for (const x of selBlocks()) x.style.marginTop = before > 0 ? '0pt' : '12pt'; }) },
+    { label: after > 0 ? 'Remove Space After Paragraph' : 'Add Space After Paragraph', icon: 'arrow-down-to-line', act: docCmd(() => { for (const x of selBlocks()) x.style.marginBottom = after > 0 ? '0pt' : '8pt'; }) },
+  ]);
+}
+function paragraphDialog() {
+  const blocks = selBlocks(); if (!blocks.length) { toast('Put the cursor in a paragraph first'); return; }
+  const b = blocks[0], L = readLine(b), before = marginPt(b, 'top'), after = marginPt(b, 'bottom');
+  const preset = L.kind === 'mult' ? ([1, 1.15, 1.5, 2].find(v => Math.abs(L.v - v) < 0.03) ?? 'mult') : L.kind;
+  const saved = getRange() && getRange().cloneRange();
+  const box = openModal(`<h3>Paragraph spacing</h3><p class="sub">${blocks.length > 1 ? `Changes the ${blocks.length} selected paragraphs.` : 'Changes this paragraph.'} Word uses the same settings.</p>
+    <div class="pd-grid">
+      <div class="field"><label for="pdB">Space before</label><div class="unit-in"><input id="pdB" type="number" min="0" max="400" step="1" value="${before}"><span>pt</span></div></div>
+      <div class="field"><label for="pdA">Space after</label><div class="unit-in"><input id="pdA" type="number" min="0" max="400" step="1" value="${after}"><span>pt</span></div></div>
+      <div class="field"><label for="pdL">Line spacing</label><select id="pdL"><option value="1">Single</option><option value="1.15">1.15</option><option value="1.5">1.5 lines</option><option value="2">Double</option><option value="least">At least</option><option value="exact">Exactly</option><option value="mult">Multiple</option></select></div>
+      <div class="field"><label for="pdV">At</label><div class="unit-in"><input id="pdV" type="number" min="0.5" max="400" step="0.05"><span id="pdU"></span></div></div>
+    </div>
+    <div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">OK</button></div>`, {
+    ok: bx => {
+      const kind = bx.querySelector('#pdL').value, val = parseFloat(bx.querySelector('#pdV').value);
+      const sb = Math.max(0, parseFloat(bx.querySelector('#pdB').value) || 0), sa = Math.max(0, parseFloat(bx.querySelector('#pdA').value) || 0);
+      const line = /^[\d.]+$/.test(kind) ? { kind: 'mult', v: +kind } : kind === 'mult' ? { kind: 'mult', v: clamp(val || 1, 0.5, 10) } : { kind, pt: clamp(val || 12, 1, 400) };
+      setTimeout(docCmd(() => { for (const x of blocks) { if (!x.isConnected) continue; x.style.marginTop = sb + 'pt'; x.style.marginBottom = sa + 'pt'; setLine(x, line); } }), 0);
+    },
+    onClose: () => { docEl.focus({ preventScroll: true }); if (saved && docEl.contains(saved.startContainer)) setRange(saved); },
+  });
+  const sel = box.querySelector('#pdL'), vin = box.querySelector('#pdV'), unit = box.querySelector('#pdU');
+  sel.value = String(preset);
+  const sync = first => {
+    const k = sel.value, fixed = /^[\d.]+$/.test(k);
+    vin.disabled = fixed; unit.textContent = k === 'least' || k === 'exact' ? 'pt' : '';
+    vin.step = k === 'least' || k === 'exact' ? '0.5' : '0.05';
+    if (fixed) vin.value = k;
+    else if (k === 'mult') vin.value = first && L.kind === 'mult' ? L.v : (parseFloat(vin.value) > 0 && parseFloat(vin.value) < 10 ? vin.value : 1.15);
+    else vin.value = first && L.kind !== 'mult' ? L.pt : Math.round(parseFloat(getComputedStyle(b).fontSize) * 0.75 * 1.15 * 2) / 2;
+  };
+  sel.addEventListener('change', () => sync(false)); sync(true);
+}
 function applyPara(kind, val) {
   const v = parseFloat(val); if (isNaN(v)) return;
   for (const b of selBlocks()) {
@@ -1603,7 +1864,7 @@ $('#imgPop').addEventListener('click', e => {
 canvasEl.addEventListener('scroll', () => { if (E.img) positionImgPop(); closeMenu(); }, { passive: true });
 
 /* clipboard */
-const STYLE_KEEP = ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'color', 'background-color', 'text-align', 'font-size', 'font-family', 'margin-left', 'margin-right', 'margin-top', 'margin-bottom', 'line-height', 'width', 'float', 'display', 'margin', 'list-style-type', 'vertical-align'];
+const STYLE_KEEP = ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'color', 'background-color', 'text-align', 'font-size', 'font-family', 'margin-left', 'margin-right', 'margin-top', 'margin-bottom', 'line-height', 'text-indent', 'padding-left', 'width', 'float', 'display', 'margin', 'list-style-type', 'vertical-align'];
 const TAG_RULES = { P: 1, BR: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, S: 1, STRIKE: 1, DEL: 's', INS: 'u', SUB: 1, SUP: 1, A: 1, H1: 1, H2: 1, H3: 1, H4: 'h3', H5: 'h3', H6: 'h3', UL: 1, OL: 1, LI: 1, TABLE: 1, THEAD: 1, TBODY: 1, TFOOT: 1, TR: 1, TD: 1, TH: 1, BLOCKQUOTE: 1, HR: 1, IMG: 1, SPAN: 1, DIV: 1, FONT: 'span', CODE: 1, PRE: 'p', MARK: 'span', SMALL: 'span', BIG: 'span', CENTER: 'p', FIGURE: 'div', FIGCAPTION: 'p', CAPTION: 'p', COLGROUP: 0, COL: 0 };
 const KEEP_CLASS = { P: ['title', 'subtitle', 'quote', 'nospace'], DIV: ['pgbreak', 'toc', 'endnotes', 'toc-title', 'toc-empty'], SPAN: ['cmt', 'resolved', 'toc-t', 'dots', 'toc-n'], SUP: ['fn'], A: ['toc-row', 'l1', 'l2', 'l3'], TABLE: ['tbl'] };
 const DROP_TAGS = /^(SCRIPT|STYLE|META|LINK|TITLE|HEAD|IFRAME|OBJECT|EMBED|SVG|MATH|NOSCRIPT|TEMPLATE|XML|BUTTON|INPUT|SELECT|TEXTAREA|FORM|CANVAS|VIDEO|AUDIO)$/;
@@ -1629,6 +1890,7 @@ function sanitize(html, ours = false) {
       if (el.tagName === 'A') { const h = (c.getAttribute('href') || '').trim(); if (/^(https?:|mailto:|tel:|#)/i.test(h)) keep.href = h; }
       if (el.tagName === 'IMG') { const s = c.getAttribute('src') || ''; if (/^(data:image\/|https?:|blob:)/i.test(s)) keep.src = s; else { el.remove(); continue; } }
       if (/^(TD|TH)$/.test(el.tagName)) for (const a of ['colspan', 'rowspan']) if (/^\d+$/.test(c.getAttribute(a) || '')) keep[a] = c.getAttribute(a);
+      if (el.tagName === 'OL' && /^\d{1,5}$/.test(c.getAttribute('start') || '')) keep.start = c.getAttribute('start');   // numbering that carries on
       const cls = (c.getAttribute('class') || '').split(/\s+/).filter(x => (KEEP_CLASS[el.tagName] || []).includes(x));
       if (cls.length && (ours || el.tagName === 'P' || el.tagName === 'TABLE')) keep.class = cls.join(' ');
       if (ours) {
@@ -1722,7 +1984,7 @@ function addComment() {
   const id = uid();
   const first = wrapRange(r, () => { const s = document.createElement('span'); s.className = 'cmt'; s.dataset.cid = id; return s; });
   if (!first) { toast('Select the text you want to comment on'); return; }
-  E.body.comments.push({ id, text: '', author: 'Micah Still', ts: Date.now(), resolved: false });
+  E.body.comments.push({ id, text: '', author: userName(), ts: Date.now(), resolved: false });
   showCmtPane(true); renderComments(id);
   afterChange({ noHist: true }); hist.commit();
   setTimeout(() => { const ta = $(`.cmt-card[data-cid="${id}"] .cmt-text`); if (ta) ta.focus(); }, 30);
@@ -1738,7 +2000,7 @@ function renderComments(focusId) {
   list.innerHTML = cs.length ? cs.map(c => {
     const quote = cmtSpans(c.id).map(s => s.textContent).join('').trim();
     return `<div class="cmt-card ${c.id === activeCmt ? 'active' : ''} ${c.resolved ? 'resolved' : ''}" data-cid="${esc(c.id)}">
-      <div class="cmt-meta"><span class="avatar sm">MS</span>${esc(c.author)}<small>${esc(relTime(c.ts))}</small></div>
+      <div class="cmt-meta"><span class="avatar sm">${esc(initials(c.author))}</span>${esc(c.author)}<small>${esc(relTime(c.ts))}</small></div>
       <div class="cmt-quote" title="Show in document">${quote ? esc(quote.slice(0, 160)) : '<i>The text for this comment was removed</i>'}</div>
       <textarea class="cmt-text" placeholder="Type your comment" aria-label="Comment">${esc(c.text)}</textarea>
       <div class="cmt-actions"><button class="rb lbl" data-c="resolve">${ic(c.resolved ? 'refresh-cw' : 'check')}${c.resolved ? 'Reopen' : 'Resolve'}</button><button class="rb lbl" data-c="delete">${ic('trash-2')}Delete</button></div></div>`;
@@ -2056,7 +2318,7 @@ const pxOf = v => { const n = parseFloat(v); if (isNaN(n)) return 0; if (/pt$/.t
 const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
 const BRNODE = document.createElement('br');
-const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W_NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>`
+const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W_NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>`
   + '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
   + '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="320" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="2B37B8"/><w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr></w:style>'
   + '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="2B37B8"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>'
@@ -2144,13 +2406,23 @@ function docxParts(root, imgSizes, contentPx) {
     if (o.bdr) x += o.bdr;
     if (o.tabs) x += o.tabs;
     const st = el && el.style; let sp = '';
-    if (st) { const b = toPt(st.marginTop), a = toPt(st.marginBottom); if (b != null) sp += ` w:before="${Math.round(b * 20)}"`; if (a != null) sp += ` w:after="${Math.round(a * 20)}"`; if (/^[\d.]+$/.test(st.lineHeight || '')) sp += ` w:line="${Math.round(parseFloat(st.lineHeight) * 240)}" w:lineRule="auto"`; }
+    if (st) {
+      const b = toPt(st.marginTop), a = toPt(st.marginBottom); if (b != null) sp += ` w:before="${Math.round(b * 20)}"`; if (a != null) sp += ` w:after="${Math.round(a * 20)}"`;
+      const lh = st.lineHeight || '';
+      // on the page, Word's "single" spacing is about 1.15 times the font size (it depends on the font)
+      if (/^[\d.]+$/.test(lh)) sp += ` w:line="${Math.max(60, Math.round(parseFloat(lh) / lineFactor(st.fontFamily || 'Times New Roman') * 240))}" w:lineRule="auto"`;
+      else if (/^max\(/.test(lh)) { const m = lh.match(/([\d.]+)pt/); if (m) sp += ` w:line="${Math.round(+m[1] * 20)}" w:lineRule="atLeast"`; }
+      else { const v = toPt(lh); if (v) sp += ` w:line="${Math.round(v * 20)}" w:lineRule="exact"`; }
+    }
     if (o.cell && !/w:after/.test(sp)) sp += ' w:after="0"';
     if (sp) x += `<w:spacing${sp}/>`;
     let ind = '';
-    if (st) { const l = pxOf(st.marginLeft), r = pxOf(st.marginRight); if (l) ind += ` w:left="${Math.round(l * 15)}"`; if (r) ind += ` w:right="${Math.round(r * 15)}"`; }
+    if (st) { const l = pxOf(st.marginLeft), r = pxOf(st.marginRight), ti = pxOf(st.textIndent); if (l) ind += ` w:left="${Math.round(l * 15)}"`; if (r) ind += ` w:right="${Math.round(r * 15)}"`; if (ti > 0) ind += ` w:firstLine="${Math.round(ti * 15)}"`; else if (ti < 0) ind += ` w:hanging="${Math.round(-ti * 15)}"`; }
     if (o.indLeft && !ind) ind = ` w:left="${o.indLeft}"`;
+    if (o.listInd && !ind) ind = ` w:left="${o.listInd}" w:hanging="360"`;
     if (ind) x += `<w:ind${ind}/>`;
+    // list items with their own spacing keep it between items too
+    if (o.style === 'ListParagraph' && st && (st.marginTop || st.marginBottom)) x += '<w:contextualSpacing w:val="0"/>';
     const jc = { center: 'center', right: 'right', end: 'right', justify: 'both' }[(st && st.textAlign) || o.align];
     if (jc) x += `<w:jc w:val="${jc}"/>`;
     return x ? `<w:pPr>${x}</w:pPr>` : '';
@@ -2172,9 +2444,12 @@ function docxParts(root, imgSizes, contentPx) {
     const own = Object.keys(LIST_CSS).find(k => LIST_CSS[k].replace(/\s+/g, ' ') === (list.style.listStyleType || '').trim().replace(/\s+/g, ' '));
     const kind = own || (ordered ? ['decimal', 'lower-alpha', 'lower-roman'][lvl % 3] : ['disc', 'circle', 'square'][lvl % 3]);
     const id = newNum(ordered, kind, lvl, Math.max(1, parseInt(list.getAttribute('start'), 10) || 1));
+    // a list with its own indent (from a Word file) keeps it in Word
+    const padPx = list.style.paddingLeft ? pxOf(list.style.paddingLeft) : 48, left = (ctx.listLeft || 0) + padPx, custom = ctx.listInd || !!list.style.paddingLeft;
+    const lctx = { ...ctx, listLeft: left, listInd: custom };
     let out = '';
     for (const li of list.children) {
-      if (li.tagName === 'UL' || li.tagName === 'OL') { out += listXml(li, Math.min(lvl + 1, 8), ctx); continue; }
+      if (li.tagName === 'UL' || li.tagName === 'OL') { out += listXml(li, Math.min(lvl + 1, 8), lctx); continue; }
       if (li.tagName !== 'LI') { out += block(li, ctx); continue; }
       const flat = [], subs = [];
       for (const c of li.childNodes) {
@@ -2183,8 +2458,8 @@ function docxParts(root, imgSizes, contentPx) {
         else flat.push(c);
       }
       const empty = subs.length && !flat.some(n => n.nodeType === 1 ? n !== BRNODE && n.tagName !== 'BR' : n.data.replace(/[\s\u200b\ufeff]+/g, ''));
-      if (!empty) out += `<w:p>${pPr(li, { style: 'ListParagraph', num: { id, lvl } })}${inl({ childNodes: flat }, fmtFrom(li, ctx.f || {}))}</w:p>`;
-      for (const sub of subs) out += listXml(sub, Math.min(lvl + 1, 8), ctx);
+      if (!empty) out += `<w:p>${pPr(li, { style: 'ListParagraph', num: { id, lvl }, listInd: custom ? Math.round(left * 15) : 0 })}${inl({ childNodes: flat }, fmtFrom(li, ctx.f || {}))}</w:p>`;
+      for (const sub of subs) out += listXml(sub, Math.min(lvl + 1, 8), lctx);
     }
     return out;
   };
@@ -2477,7 +2752,7 @@ function menuFor(name, anchor) {
     case 'hilite': colorMenu(anchor, 'hilite'); break;
     case 'bullets': listMenu(anchor, 'bullets'); break;
     case 'numbers': listMenu(anchor, 'numbers'); break;
-    case 'spacing': { const cur = currentLineSpacing(); openMenu(anchor, [{ head: 'Line spacing' }, ...['1', '1.15', '1.5', '2', '2.5', '3'].map(v => ({ label: v === '1' ? '1.0' : v === '2' ? '2.0' : v === '3' ? '3.0' : v, check: cur === v, act: ds(() => lineSpacing(v)) }))]); break; }
+    case 'spacing': spacingMenu(anchor); break;
     case 'table': tableMenu(anchor); break;
     case 'symbol': symbolMenu(anchor); break;
     case 'date': dateMenu(anchor); break;
@@ -2546,7 +2821,26 @@ const ACTS = {
   new: () => newDoc(), open: () => openFromDisk(), home: () => showHome(),
   'file-menu': a => fileMenu(a), 'theme-menu': a => themeMenu(a),
   'upd-go': () => startUpdate(), 'upd-later': () => { UPD.hidden = true; renderUpd(); }, 'check-updates': () => DESK && DESK.checkForUpdates(true),
+  'theme-toggle': () => setTheme(isDark() ? 'light' : 'dark'), settings: () => settingsDialog(),
 };
+const userName = () => (prefs.userName || '').trim() || 'Micah Still';
+const initials = n => n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+function settingsDialog() {
+  const ver = DESK ? 'Version ' + DESK.version : 'Preview in your browser';
+  const box = openModal(`<h3>Settings</h3>
+    <div class="set-sec"><div class="set-lbl">Appearance</div><div class="seg3" role="group" aria-label="Appearance">
+      <button data-theme-set="light">${ic('sun')}Light</button><button data-theme-set="dark">${ic('moon')}Dark</button><button data-theme-set="system">${ic('monitor')}Automatic</button>
+    </div></div>
+    <div class="field"><label for="setName">Your name</label><input id="setName" maxlength="60" value="${esc(userName())}"><small>Shown on comments you add.</small></div>
+    <label class="check"><input type="checkbox" id="setAuto" ${prefs.autosave ? 'checked' : ''}> Save changes automatically (AutoSave)</label>
+    <div class="set-about"><img src="${LOGO}" alt=""><div><b>Oholio Docs</b><span>${esc(ver)}</span></div>${DESK ? '<button class="btn" data-m="updates">Check for Updates</button>' : ''}</div>
+    <div class="modal-actions"><button class="btn btn-primary" data-m="ok">Done</button></div>`, {
+    ok: bx => { const n = bx.querySelector('#setName').value.trim(); prefs.userName = n; prefs.autosave = bx.querySelector('#setAuto').checked; savePrefs(); const sw = $("#autosave"); if (sw) sw.checked = prefs.autosave; },
+    updates: () => { DESK.checkForUpdates(true); return false; },
+  });
+  themeIcons();
+  return box;
+}
 
 /* keep the text selection when the ribbon is clicked */
 document.addEventListener('mousedown', e => {
@@ -2781,7 +3075,7 @@ function boot() {
   $('#foreBar').style.background = E.fore; $('#hiliteBar').style.background = E.hilite;
   setOn('spell', true);
   renderHome();
-  if (DESK) { const v = $('#appVer'); if (v) { v.textContent = 'Version ' + DESK.version; v.hidden = false; } DESK.ready(); }
+  if (DESK) { if (DESK.onFullscreen) DESK.onFullscreen(on => root.classList.toggle('fullscreen', !!on)); DESK.ready(); }
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (E.id) schedulePaginate(); });
   const hk = (location.hash || '').slice(1);
   if (hk === 'new') newDoc();
