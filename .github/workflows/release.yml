@@ -45,7 +45,9 @@ jobs:
         include:
           - os: windows-latest
             target: --win
-          - os: macos-15
+          # GitHub's Apple-chip Mac machines are often too busy to pick up a build, so the Mac app is built on an
+          # Intel Mac. It still makes one app that runs natively on both Apple-chip and Intel Macs.
+          - os: macos-15-intel
             target: --mac
     runs-on: ${{ matrix.os }}
     steps:
