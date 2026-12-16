@@ -321,7 +321,8 @@ button { cursor: pointer; }
 .dc ul > ol, .dc ol > ul, .dc ul > ul, .dc ol > ol { margin: 2pt 0; }
 .dc li { margin: 0 0 2pt; }
 .dc li > p { margin: 0; }
-.dc li[data-gap] { list-style-type: none; counter-increment: none; margin: 0; }
+.dc li[data-gap] { list-style-type: none; margin: 0; }
+.dc li[data-nonum] { list-style-type: none; }
 .dc .pgsp { display: inline-block; width: 100%; height: 0; vertical-align: top; pointer-events: none; user-select: none; }
 .dc tr.pgsp-row, .dc tr.pgsp-row td { background: transparent; pointer-events: none; user-select: none; }
 .dc tr.pgsp-row td { padding: 0; border: 0; height: 0; }
@@ -1457,7 +1458,7 @@ function openDoc(id) {
   homeEl.hidden = true; editorEl.hidden = false; root.classList.add('editing');
   $('#docTitle').value = meta.title; document.title = meta.title + ' · Oholio Docs';
   docEl.innerHTML = E.body.html || '<p><br></p>';
-  normalizeDoc();
+  normalizeDoc(); fixOldLists(); tidyLists();
   setTool('select'); closeFind(); hideImgPop(); setTab('home');
   setViewMode('print', true);
   renderInk(); renderComments(); renderNav();
@@ -1836,18 +1837,20 @@ function applyWordLayout(html, L) {
       list.style.paddingLeft = Math.max(16, r3((firstNum.left - base) / 15)) + 'px';
     }
     if (list.tagName !== 'OL' || !firstNum) continue;
-    if (firstNum.n !== 1) list.setAttribute('start', firstNum.n);
+    list.setAttribute('start', firstNum.n);
     // if Word restarted or skipped numbers part way through, split the list there
     let expect = null, cur = list;
     for (const li of items()) {
       const num = li.__num; if (!num) continue;
       if (expect != null && num.n !== expect && li.previousElementSibling) {
-        const nl = cur.cloneNode(false); nl.removeAttribute('start'); if (num.n !== 1) nl.setAttribute('start', num.n);
+        const nl = cur.cloneNode(false); nl.setAttribute('start', num.n);
         cur.after(nl); let x = li; while (x) { const nx = x.nextElementSibling; nl.appendChild(x); x = nx; } cur = nl;
       }
       expect = num.n + 1;
     }
   }
+  // a top-level numbered list whose numbers follow on from the list above carries on from it, so the numbers stay right as you edit
+  for (const ol of root.querySelectorAll(':scope > ol')) { const pv = prevOl(ol, listKind(ol)); if (pv && nextNum(pv) === listStart(ol)) ol.setAttribute('data-cont', ''); }
   const div = document.createElement('div'); div.appendChild(root);
   return div.innerHTML.replace(/\uE000\d+\uE001/g, '');
 }
@@ -1922,7 +1925,7 @@ const hist = {
 
 /* ---------- change pipeline ---------- */
 function afterChange(o = {}) {
-  normalizeDoc(); renumberNotes(); fixSizes();
+  normalizeDoc(); if (fixOldLists()) tidyLists(); else renumberLists(); renumberNotes(); fixSizes();
   schedulePaginate();
   if (!o.noHist) hist.schedule();
   scheduleSave(); scheduleStats();
@@ -2317,9 +2320,8 @@ function setStyle(name) {
   const st = STYLES[name]; if (!st) return;
   let blocks = selBlocks();
   if (blocks.some(b => b.tagName === 'LI') && name !== 'normal') {
-    const ol = closestIn(blocks.find(b => b.tagName === 'LI'), 'ol');
-    exec(ol ? 'insertOrderedList' : 'insertUnorderedList');
-    blocks = selBlocks();
+    blocks = blocks.map(b => b.tagName === 'LI' && listCtx(b) && isTopItem(b) && !b.querySelector('ul,ol') ? liToParagraph(b) : b);
+    tidyLists();
   }
   const b0 = boundary(), map = new Map();
   for (const b of blocks) {
@@ -2338,7 +2340,7 @@ function setStyle(name) {
   setBoundary(b0, map);
 }
 function indent(dir) {
-  if (closestIn(selStartEl(), 'li')) { exec(dir > 0 ? 'indent' : 'outdent'); return; }
+  if (closestIn(selStartEl(), 'li') && indentItems(dir)) return;
   for (const b of selBlocks()) {
     if (b.closest('td,th')) continue;
     const v = Math.max(0, (parseFloat(b.style.marginLeft) || 0) + dir * 48);
@@ -2459,30 +2461,221 @@ const listStart = list => Math.max(1, parseInt(list.getAttribute('start'), 10) |
 const listItems = list => [...list.children].filter(c => c.tagName === 'LI');
 function setKind(list, kind) { list.style.listStyleType = LIST_CSS[kind]; }
 function retag(el, tag) { if (el.tagName === tag.toUpperCase()) return el; const n = document.createElement(tag); for (const a of el.attributes) n.setAttribute(a.name, a.value); n.append(...el.childNodes); el.replaceWith(n); return n; }
-function applyListStyle(kind) {
-  const ordered = ORDERED_LS.has(kind);
-  const el = selStartEl(); let list = el && closestIn(el, 'ul,ol');
-  if (list) {
-    const b = boundary();
-    list = retag(list, ordered ? 'ol' : 'ul');
-    if (!ordered) list.removeAttribute('start');
-    setBoundary(b);
-  } else {
-    exec(ordered ? 'insertOrderedList' : 'insertUnorderedList');
-    list = closestIn(selStartEl(), 'ul,ol');
+
+/* ---------- lists that behave like Word ----------
+   Bullets and numbering are built here, not by the browser (which put each list inside a paragraph, made a
+   separate list for every line, and split numbered lists so the numbers started over). Like Word:
+   - the Bullets and Numbering buttons change only the paragraphs you're in, and turn them off again;
+   - numbers carry on past bullets or paragraphs put between the points, and renumber as you edit
+     (a list marked data-cont "continues" the numbered list above it);
+   - Backspace at the start of a point removes its number but keeps it in line with the text (data-nonum);
+     pressing it again moves it out to the margin;
+   - Enter on an empty point ends the list there, or moves a sub-point out a level;
+   - Tab and Shift+Tab move a point in and out a level, numbered I. → A. → 1. → a. → i. */
+const OUTLINE_NEXT = { 'upper-roman': 'upper-alpha', 'upper-alpha': 'decimal', decimal: 'lower-alpha', 'decimal-paren': 'lower-alpha', 'lower-alpha': 'lower-roman', 'lower-roman': 'decimal', disc: 'circle', circle: 'square', square: 'disc', dash: 'circle', check: 'circle', arrow: 'circle' };
+const LAST_KIND = { OL: null, UL: null };
+const isGapLi = li => { const sub = [...li.children].find(isList); return !!sub && !liOwnContent(li, sub); };
+const liSkipped = li => li.hasAttribute('data-nonum') || isGapLi(li);
+const numberedCount = list => listItems(list).filter(li => !liSkipped(li)).length;
+const nextNum = list => listStart(list) + numberedCount(list);
+const listCtx = el => !el.closest('.endnotes,.toc');
+const isTopItem = li => { const list = li.parentElement; return !!list && !(list.parentElement && (list.parentElement.tagName === 'LI' || isList(list.parentElement))); };
+// the numbered list above this one at the same level, that a list of this kind would carry on from
+function prevOl(list, kind) {
+  for (let x = list.previousElementSibling; x; x = x.previousElementSibling) {
+    if (x.tagName !== 'OL') continue;
+    return !kind || listKind(x) === kind ? x : null;
   }
-  if (list) setKind(list, kind);
+  return null;
 }
-function removeList() {
-  const el = selStartEl(), list = el && closestIn(el, 'ul,ol'); if (!list) return;
-  exec(list.tagName === 'OL' ? 'insertOrderedList' : 'insertUnorderedList');
+function nearestOlKind(el) { for (let x = el.previousElementSibling; x; x = x.previousElementSibling) if (x.tagName === 'OL') return listKind(x); return null; }
+function startOrContinue(ol, kind, start) {
+  const pv = prevOl(ol, kind);
+  if (pv && (start == null || nextNum(pv) === start)) { ol.setAttribute('data-cont', ''); ol.removeAttribute('start'); }
+  else { ol.removeAttribute('data-cont'); ol.setAttribute('start', start || 1); }
 }
+// Take one item out into a list of its own, right where it is; the items after it keep counting on
+function isolate(li) {
+  const list = li.parentElement, tail = [];
+  for (let x = li.nextElementSibling; x && isList(x); x = x.nextElementSibling) tail.push(x);
+  const rest = []; for (let x = (tail[tail.length - 1] || li).nextSibling; x; x = x.nextSibling) rest.push(x);
+  const before = listItems(list).slice(0, listItems(list).indexOf(li)).filter(x => !liSkipped(x)).length;
+  const mid = list.cloneNode(false); mid.removeAttribute('start'); mid.removeAttribute('data-cont');
+  let after = null;
+  if (rest.some(x => x.nodeType === 1)) {
+    after = list.cloneNode(false);
+    if (list.tagName === 'OL') {
+      if (before || list.hasAttribute('data-cont')) { after.setAttribute('data-cont', ''); after.removeAttribute('start'); }
+      else after.setAttribute('start', listStart(list));
+    }
+    after.append(...rest);
+  }
+  list.after(mid); mid.append(li, ...tail); if (after) mid.after(after);
+  if (!listItems(list).length && !list.querySelector('li')) list.remove();
+  return mid;
+}
+// A list item back to an ordinary paragraph, at the margin (deeper items under it come out with it)
+function liToParagraph(li) {
+  const mid = isolate(li);
+  const p = document.createElement('p');
+  if (li.getAttribute('style')) p.setAttribute('style', li.getAttribute('style'));
+  const subs = [...li.children].filter(isList), tails = [...mid.children].filter(isList);
+  p.append(...[...li.childNodes].filter(n => !(n.nodeType === 1 && isList(n))));
+  if (!p.textContent && !p.querySelector('img,br')) p.innerHTML = '<br>';
+  mid.replaceWith(p, ...subs, ...tails);
+  return p;
+}
+function bulletKindFor(list) { const outer = list.parentElement && list.parentElement.closest('ul,ol'); return outer && outer.tagName === 'UL' ? OUTLINE_NEXT[listKind(outer)] || 'circle' : outer ? 'circle' : (LAST_KIND.UL || 'disc'); }
+function numberKindFor(list) { const outer = list.parentElement && list.parentElement.closest('ol'); return outer && list.parentElement.closest('li') ? OUTLINE_NEXT[listKind(outer)] || 'decimal' : (nearestOlKind(list) || LAST_KIND.OL || 'decimal'); }
+// One item to bullets or numbers (only that item, like Word)
+function convertItem(li, T, kind, start) {
+  li.removeAttribute('data-nonum');
+  if (li.parentElement.tagName === T) { if (kind) setKind(li.parentElement, kind); return li.parentElement; }
+  const mid = retag(isolate(li), T.toLowerCase());
+  mid.style.listStyleType = '';
+  const k = kind || (T === 'OL' ? numberKindFor(mid) : bulletKindFor(mid));
+  setKind(mid, k);
+  if (T === 'OL') startOrContinue(mid, k, start); else { mid.removeAttribute('start'); mid.removeAttribute('data-cont'); }
+  return mid;
+}
+function paragraphToList(b, T, kind, start) {
+  const list = document.createElement(T.toLowerCase()), li = document.createElement('li');
+  if (b.getAttribute('style')) li.setAttribute('style', b.getAttribute('style'));
+  li.style.marginLeft = ''; li.style.textIndent = ''; if (!li.getAttribute('style')) li.removeAttribute('style');
+  li.append(...b.childNodes); if (!li.textContent && !li.querySelector('img,br')) li.innerHTML = '<br>';
+  list.appendChild(li); b.replaceWith(list);
+  const k = kind || (T === 'OL' ? numberKindFor(list) : bulletKindFor(list));
+  setKind(list, k);
+  if (T === 'OL') startOrContinue(list, k, start);
+  return list;
+}
+// the paragraphs and list items the selection touches (a point with sub-points counts when its own line is selected)
+function selListBlocks() {
+  const r = getRange(); if (!r || !docEl.contains(r.commonAncestorContainer)) return [];
+  const out = [];
+  for (const b of docEl.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li')) {
+    if (!listCtx(b) || !r.intersectsNode(b)) continue;
+    if (b.tagName === 'LI') { const sub = [...b.children].find(isList); if (sub && r.comparePoint(b, [...b.childNodes].indexOf(sub)) === -1) continue; out.push(b); continue; }
+    if (b.closest('li')) continue;
+    out.push(b);
+  }
+  if (!out.length) { const b = closestIn(r.startContainer, 'li,p,h1,h2,h3,h4,h5,h6'); if (b && listCtx(b)) out.push(b); }
+  return out;
+}
+// The Bullets / Numbering buttons and the list styles
+function toggleList(tag, kind) {
+  const T = tag.toUpperCase(), blocks = selListBlocks(); if (!blocks.length) return;
+  const b0 = boundary(), lis = blocks.filter(b => b.tagName === 'LI');
+  if (kind) LAST_KIND[T] = kind;
+  if (lis.length === blocks.length && lis.every(li => li.parentElement.tagName === T)) {
+    if (!kind && lis.every(li => !li.hasAttribute('data-nonum'))) { removeItems(lis); setBoundary(b0); return; }   // turn it off
+    for (const l of new Set(lis.map(li => li.parentElement))) if (kind) setKind(l, kind);                           // a new style for the list
+    for (const li of lis) li.removeAttribute('data-nonum');
+    setBoundary(b0); return;
+  }
+  const map = new Map();
+  for (const b of blocks) { if (!b.isConnected) continue; if (b.tagName === 'LI') convertItem(b, T, kind); else map.set(b, paragraphToList(b, T, kind).firstElementChild); }
+  tidyLists(); setBoundary(b0, map);
+}
+// numbers or bullets off: a top-level point becomes an ordinary paragraph, a sub-point keeps its place without a mark
+function removeItems(lis) {
+  for (const li of lis) { if (!li.isConnected) continue; if (isTopItem(li)) liToParagraph(li); else li.setAttribute('data-nonum', ''); }
+  tidyLists();
+}
+function subListFor(parentLi, type, fromList) {
+  const subs = [...parentLi.children].filter(isList), last = subs[subs.length - 1];
+  if (last && last.tagName === type) return last;
+  const l = document.createElement(type.toLowerCase());
+  setKind(l, OUTLINE_NEXT[listKind(fromList)] || (type === 'OL' ? 'lower-alpha' : 'circle'));
+  if (type === 'OL') l.setAttribute('start', 1);
+  parentLi.appendChild(l);
+  return l;
+}
+// Tab: one level in
+function demote(li) {
+  const list = li.parentElement, T = list.tagName, tail = [];
+  for (let x = li.nextElementSibling; x && isList(x); x = x.nextElementSibling) tail.push(x);
+  const prevEl = li.previousElementSibling;
+  let target;
+  if (prevEl && isList(prevEl) && prevEl.tagName === T) target = prevEl;                  // a deeper list just above (made by an older version)
+  else {
+    let prev = prevEl; while (prev && prev.tagName !== 'LI') prev = prev.previousElementSibling;
+    if (prev) target = subListFor(prev, T, list);
+    else { const gap = document.createElement('li'); li.before(gap); target = subListFor(gap, T, list); }   // the first point: Word lets it sit a level deeper
+  }
+  target.append(li, ...tail);
+}
+// Shift+Tab: one level out (the points after it at its old level stay under it)
+function promote(li) {
+  const list = li.parentElement, holder = list.parentElement;
+  if (!holder || !(holder.tagName === 'LI' || isList(holder))) return false;
+  const after = []; for (let x = li.nextSibling; x; x = x.nextSibling) after.push(x);
+  if (after.some(x => x.nodeType === 1)) { const sub = list.cloneNode(false); sub.removeAttribute('data-cont'); if (sub.tagName === 'OL') sub.setAttribute('start', 1); sub.append(...after); li.appendChild(sub); }
+  if (holder.tagName === 'LI') holder.after(li); else list.after(li);
+  if (!list.querySelector('li')) list.remove();
+  if (holder.tagName === 'LI' && !holder.querySelector('li') && !holder.textContent.trim() && !holder.querySelector('img,br')) holder.remove();
+  return true;
+}
+function indentItems(dir) {
+  const r = getRange(), b0 = boundary();
+  let lis = selListBlocks().filter(b => b.tagName === 'LI');
+  if (!lis.length) return false;
+  if (dir > 0) lis.forEach(demote); else [...lis].reverse().forEach(promote);
+  tidyLists(); setBoundary(b0);
+  return true;
+}
+// Lists side by side that are really one list become one (bullets of the same style, or numbers that carry on)
+function tidyLists() {
+  let moved = false; const b0 = boundary();
+  for (const a of [...docEl.querySelectorAll('ul,ol')]) {
+    if (!a.isConnected || !listCtx(a)) continue;
+    let n = a.nextElementSibling;
+    while (n && n.tagName === a.tagName && listKind(n) === listKind(a) && !n.hasAttribute('data-push') && (a.tagName === 'UL' || n.hasAttribute('data-cont') || !n.hasAttribute('start'))) {
+      a.append(...n.childNodes); const nx = n.nextElementSibling; n.remove(); n = nx; moved = true;
+    }
+  }
+  if (moved) setBoundary(b0);
+  renumberLists();
+}
+// Work out the numbers: lists that carry on start where the one above ended, and items without a number are skipped
+function renumberLists() {
+  for (const ol of docEl.querySelectorAll('ol')) {
+    if (!listCtx(ol)) continue;
+    if (ol.hasAttribute('data-cont')) { const pv = prevOl(ol, listKind(ol)); const n = pv ? nextNum(pv) : 1; if (ol.getAttribute('start') !== String(n)) ol.setAttribute('start', n); }
+    let n = listStart(ol), skipped = false;
+    for (const li of listItems(ol)) {
+      if (liSkipped(li)) { skipped = true; if (li.hasAttribute('value')) li.removeAttribute('value'); continue; }
+      if (skipped) { if (li.getAttribute('value') !== String(n)) li.setAttribute('value', n); skipped = false; }
+      else if (li.hasAttribute('value')) li.removeAttribute('value');
+      n++;
+    }
+  }
+}
+// Documents made before this version could have a list inside a paragraph (and, once reopened, empty paragraphs around it)
+function fixOldLists() {
+  let changed = false;
+  for (const p of [...docEl.querySelectorAll(':scope > p')]) {
+    if (!p.childNodes.length) { p.remove(); changed = true; continue; }
+    if (![...p.children].some(isList)) continue;
+    const parts = []; let run = null;
+    for (const c of [...p.childNodes]) {
+      if (c.nodeType === 1 && isList(c)) { run = null; parts.push(c); continue; }
+      if (!run) { run = p.cloneNode(false); parts.push(run); }
+      run.appendChild(c);
+    }
+    p.replaceWith(...parts.filter(x => isList(x) || x.textContent.trim() || x.querySelector('img,br')));
+    changed = true;
+  }
+  return changed;
+}
+function applyListStyle(kind) { toggleList(ORDERED_LS.has(kind) ? 'ol' : 'ul', kind); }
+function removeList() { const lis = selListBlocks().filter(b => b.tagName === 'LI'); if (lis.length) { const b0 = boundary(); removeItems(lis); setBoundary(b0); } }
 function setNumberingValue() {
   const el = selStartEl(), list = el && closestIn(el, 'ol');
   if (!list) { toast('Put the cursor in a numbered list first'); return; }
   const saved = getRange() && getRange().cloneRange();
   openModal(`<h3>Set numbering value</h3><p class="sub">The first item in this list gets this number.</p><div class="field"><label for="nvIn">Start at</label><input id="nvIn" type="number" min="1" max="9999" value="${listStart(list)}"></div><div class="modal-actions"><button class="btn" data-m="cancel">Cancel</button><button class="btn btn-primary" data-m="ok">Apply</button></div>`, {
-    ok: box => { const n = clamp(parseInt(box.querySelector('#nvIn').value, 10) || 1, 1, 9999); setTimeout(docCmd(() => { if (n > 1) list.setAttribute('start', n); else list.removeAttribute('start'); }), 0); },
+    ok: box => { const n = clamp(parseInt(box.querySelector('#nvIn').value, 10) || 1, 1, 9999); setTimeout(docCmd(() => { list.removeAttribute('data-cont'); list.setAttribute('start', n); }), 0); },
     onClose: () => { docEl.focus({ preventScroll: true }); if (saved && docEl.contains(saved.startContainer)) setRange(saved); },
   });
 }
@@ -2490,8 +2683,7 @@ function continueNumbering() {
   const el = selStartEl(), list = el && closestIn(el, 'ol'); if (!list) return;
   let prev = list.previousElementSibling; while (prev && prev.tagName !== 'OL') prev = prev.previousElementSibling;
   if (!prev) { toast('There is no numbered list above this one to continue'); return; }
-  const n = listStart(prev) + listItems(prev).length;
-  if (n > 1) list.setAttribute('start', n); else list.removeAttribute('start');
+  setKind(list, listKind(prev)); list.setAttribute('data-cont', ''); renumberLists();
 }
 /* what you typed before the space, as a list (the same rules as Oholio Design) */
 function autoListFor(typed) {
@@ -2510,6 +2702,19 @@ function autoListFor(typed) {
 }
 function tryAutoList() {
   const r = getRange(); if (!r || !r.collapsed) return false;
+  const item = closestIn(r.startContainer, 'li');
+  if (item && item.hasAttribute('data-nonum') && listCtx(item)) {   // a point whose number was taken off: "- " makes it a bullet there
+    const pre = document.createRange(); pre.setStart(item, 0); pre.setEnd(r.startContainer, r.startOffset);
+    const typed = pre.toString(), auto = typed && typed.length <= 5 && !pre.cloneContents().querySelector('img,sup') && autoListFor(typed);
+    if (!auto) return false;
+    hist.flush(); resetPushes(); pre.deleteContents();
+    if (!item.textContent && !item.querySelector('img,br,ul,ol')) item.insertBefore(document.createElement('br'), item.firstChild);
+    LAST_KIND[ORDERED_LS.has(auto.kind) ? 'OL' : 'UL'] = auto.kind;
+    convertItem(item, ORDERED_LS.has(auto.kind) ? 'OL' : 'UL', auto.kind, auto.start);
+    tidyLists(); placeCaret(item, 0);
+    afterChange({ noHist: true }); hist.commit(); updateUI();
+    return true;
+  }
   const blk = closestIn(r.startContainer, 'p');
   if (!blk || blk.parentElement !== docEl || blk.matches('.title,.subtitle')) return false;
   const pre = document.createRange(); pre.setStart(blk, 0); pre.setEnd(r.startContainer, r.startOffset);
@@ -2522,7 +2727,8 @@ function tryAutoList() {
   const prev = blk.previousElementSibling;
   let list = null;
   if (prev && prev.tagName === tag && listKind(prev) === auto.kind && (!ordered || listStart(prev) + listItems(prev).length === start)) list = prev;
-  if (!list) { list = document.createElement(tag.toLowerCase()); setKind(list, auto.kind); if (ordered && start > 1) list.setAttribute('start', start); blk.before(list); }
+  if (!list) { list = document.createElement(tag.toLowerCase()); setKind(list, auto.kind); blk.before(list); if (ordered) startOrContinue(list, auto.kind, start); }
+  LAST_KIND[tag] = auto.kind;
   const li = document.createElement('li');
   if (blk.style.textAlign) li.style.textAlign = blk.style.textAlign;
   li.append(...blk.childNodes);
@@ -2537,26 +2743,27 @@ function caretAtStartOf(el) {
   const pre = document.createRange(); pre.setStart(el, 0); pre.setEnd(r.startContainer, r.startOffset);
   return !pre.toString() && !pre.cloneContents().querySelector('img,sup');
 }
-/* Backspace at the very start of a list item: a top-level item becomes plain text, a nested one moves out a level */
+/* Backspace at the very start of a point, like Word: the first press takes its number or bullet off and keeps
+   it in line with the text; the next press moves it out a level, or back to the margin as a plain paragraph */
 function listBackspace() {
   const li = closestIn(selStartEl(), 'li');
-  if (!li || li.closest('.endnotes') || !caretAtStartOf(li) || li.querySelector('ul,ol')) return false;
+  if (!li || !listCtx(li) || !caretAtStartOf(li)) return false;
   const list = li.parentElement;
-  if (!list || !/^(UL|OL)$/.test(list.tagName)) return false;
-  if (list.parentElement !== docEl) { docCmd(() => exec('outdent'))(); return true; }
+  if (!list || !isList(list)) return false;
   docCmd(() => {
-    const items = listItems(list), i = items.indexOf(li);
-    const p = document.createElement('p'); if (li.style.textAlign) p.style.textAlign = li.style.textAlign;
-    p.append(...li.childNodes); if (!p.firstChild) p.innerHTML = '<br>';
-    const after = items.slice(i + 1);
-    if (after.length) {
-      const rest = list.cloneNode(false); rest.removeAttribute('data-push'); rest.removeAttribute('data-omt');
-      if (list.tagName === 'OL') { const n = listStart(list) + i + 1; if (n > 1) rest.setAttribute('start', n); else rest.removeAttribute('start'); }
-      after.forEach(x => rest.appendChild(x)); list.after(rest);
-    }
-    list.after(p); li.remove();
-    if (!listItems(list).length) list.remove();
-    placeCaret(p, 0);
+    if (!li.hasAttribute('data-nonum')) { li.setAttribute('data-nonum', ''); placeCaret(li, 0); return; }
+    if (!isTopItem(li)) { promote(li); tidyLists(); placeCaret(li, 0); return; }
+    const p = liToParagraph(li); tidyLists(); placeCaret(p, 0);
+  })();
+  return true;
+}
+/* Enter on an empty point, like Word: a sub-point moves out a level; a top-level point ends the list there */
+function listEnterEmpty() {
+  const li = closestIn(selStartEl(), 'li');
+  if (!li || !listCtx(li) || li.textContent.replace(/[\u200b\ufeff]/g, '').trim() || li.querySelector('img,ul,ol,table')) return false;
+  docCmd(() => {
+    if (!isTopItem(li)) { li.removeAttribute('data-nonum'); promote(li); tidyLists(); placeCaret(li, 0); return; }
+    const p = liToParagraph(li); tidyLists(); placeCaret(p, 0);
   })();
   return true;
 }
@@ -2864,6 +3071,9 @@ function sanitize(html, ours = false) {
       if (el.tagName === 'IMG') { const s = c.getAttribute('src') || ''; if (/^(data:image\/|https?:|blob:)/i.test(s)) keep.src = s; else { el.remove(); continue; } }
       if (/^(TD|TH)$/.test(el.tagName)) for (const a of ['colspan', 'rowspan']) if (/^\d+$/.test(c.getAttribute(a) || '')) keep[a] = c.getAttribute(a);
       if (el.tagName === 'OL' && /^\d{1,5}$/.test(c.getAttribute('start') || '')) keep.start = c.getAttribute('start');   // numbering that carries on
+      if (el.tagName === 'OL' && c.hasAttribute('data-cont')) keep['data-cont'] = '';
+      if (el.tagName === 'LI' && c.hasAttribute('data-nonum')) keep['data-nonum'] = '';
+      if (el.tagName === 'LI' && /^\d{1,5}$/.test(c.getAttribute('value') || '')) keep.value = c.getAttribute('value');
       const cls = (c.getAttribute('class') || '').split(/\s+/).filter(x => (KEEP_CLASS[el.tagName] || []).includes(x));
       if (cls.length && (ours || el.tagName === 'P' || el.tagName === 'TABLE')) keep.class = cls.join(' ');
       if (ours) {
@@ -3412,11 +3622,15 @@ function docxParts(root, imgSizes, contentPx) {
     flush();
     return out;
   };
+  const listNumIds = new Map();
   const listXml = (list, lvl, ctx) => {
     const ordered = list.tagName === 'OL';
     const own = Object.keys(LIST_CSS).find(k => LIST_CSS[k].replace(/\s+/g, ' ') === (list.style.listStyleType || '').trim().replace(/\s+/g, ' '));
     const kind = own || (ordered ? ['decimal', 'lower-alpha', 'lower-roman'][lvl % 3] : ['disc', 'circle', 'square'][lvl % 3]);
-    const id = newNum(ordered, kind, lvl, Math.max(1, parseInt(list.getAttribute('start'), 10) || 1));
+    let id = null;
+    if (ordered && list.hasAttribute('data-cont')) { const pv = prevOl(list, kind); if (pv && listNumIds.has(pv)) id = listNumIds.get(pv); }
+    if (!id) id = newNum(ordered, kind, lvl, Math.max(1, parseInt(list.getAttribute('start'), 10) || 1));
+    listNumIds.set(list, id);
     // a list with its own indent (from a Word file) keeps it in Word
     const padPx = list.style.paddingLeft ? pxOf(list.style.paddingLeft) : 48, left = (ctx.listLeft || 0) + padPx, custom = ctx.listInd || !!list.style.paddingLeft;
     const lctx = { ...ctx, listLeft: left, listInd: custom };
@@ -3431,7 +3645,8 @@ function docxParts(root, imgSizes, contentPx) {
         else flat.push(c);
       }
       const empty = subs.length && !flat.some(n => n.nodeType === 1 ? n !== BRNODE && n.tagName !== 'BR' : n.data.replace(/[\s\u200b\ufeff]+/g, ''));
-      if (!empty) out += `<w:p>${pPr(li, { style: 'ListParagraph', num: { id, lvl }, listInd: custom ? Math.round(left * 15) : 0 })}${inl({ childNodes: flat }, fmtFrom(li, ctx.f || {}))}</w:p>`;
+      if (!empty && li.hasAttribute('data-nonum')) out += `<w:p>${pPr(li, { style: 'ListParagraph', indLeft: Math.round(left * 15) })}${inl({ childNodes: flat }, fmtFrom(li, ctx.f || {}))}</w:p>`;
+      else if (!empty) out += `<w:p>${pPr(li, { style: 'ListParagraph', num: { id, lvl }, listInd: custom ? Math.round(left * 15) : 0 })}${inl({ childNodes: flat }, fmtFrom(li, ctx.f || {}))}</w:p>`;
       for (const sub of subs) out += listXml(sub, Math.min(lvl + 1, 8), lctx);
     }
     return out;
@@ -3772,7 +3987,7 @@ const CMDS = {
   grow: docCmd(() => stepSize(1)), shrink: docCmd(() => stepSize(-1)),
   clear: docCmd(() => { exec('removeFormat'); exec('unlink'); setStyle('normal'); for (const b of selBlocks()) { b.removeAttribute('style'); } }),
   fore: () => applyColor('fore', E.fore), hilite: () => applyColor('hilite', E.hilite),
-  ul: docCmd(() => exec('insertUnorderedList')), ol: docCmd(() => exec('insertOrderedList')),
+  ul: docCmd(() => toggleList('ul')), ol: docCmd(() => toggleList('ol')),
   indent: docCmd(() => indent(1)), outdent: docCmd(() => indent(-1)),
   marks: () => { E.marks = !E.marks; editorEl.classList.toggle('marks', E.marks); setOn('marks', E.marks); schedulePaginate(); },
   'align-left': docCmd(() => exec('justifyLeft')), 'align-center': docCmd(() => exec('justifyCenter')), 'align-right': docCmd(() => exec('justifyRight')), 'align-justify': docCmd(() => exec('justifyFull')),
@@ -3883,6 +4098,7 @@ docEl.addEventListener('beforeinput', e => {
   if (e.inputType === 'historyUndo') { e.preventDefault(); hist.undo(); }
   else if (e.inputType === 'historyRedo') { e.preventDefault(); hist.redo(); }
   else if (e.inputType === 'insertParagraph' && closestIn(selStartEl(), '.endnotes li')) { e.preventDefault(); exec('insertLineBreak'); }
+  else if (e.inputType === 'insertParagraph' && getRange() && getRange().collapsed && listEnterEmpty()) e.preventDefault();
   else if (e.inputType === 'insertText' && e.data === ' ' && tryAutoList()) e.preventDefault();
 });
 docEl.addEventListener('compositionstart', () => { E.composing = true; if (clearPageSpacers()) { /* laid out again when typing ends */ } });
@@ -3931,7 +4147,7 @@ docEl.addEventListener('keydown', e => {
     e.preventDefault();
     if (moveCell(e.shiftKey)) return;
     const li = closestIn(selStartEl(), 'li');
-    if (li && !li.closest('.endnotes') && (e.shiftKey || !getRange().collapsed || caretAtStartOf(li))) { docCmd(() => exec(e.shiftKey ? 'outdent' : 'indent'))(); return; }
+    if (li && !li.closest('.endnotes') && (e.shiftKey || !getRange().collapsed || caretAtStartOf(li))) { docCmd(() => indentItems(e.shiftKey ? -1 : 1))(); return; }
     if (!e.shiftKey) exec('insertText', '\t');
   }
 });
