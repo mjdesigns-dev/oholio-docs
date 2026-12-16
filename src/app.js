@@ -91,7 +91,7 @@ function seed() {
     { title: 'Welcome to Oholio Docs', loc: 'Oholio Docs', opened: now - 3 * M, fav: true, html: `
 <p class="title">Welcome to Oholio Docs</p>
 <p class="subtitle">A simple word processor from Oholio</p>
-<p>Everything you type saves on its own. The tabs across the top work the way they do in Word: <b>Home</b> for fonts, paragraphs and styles, <b>Insert</b> for tables, pictures, links and page breaks, <b>Draw</b> to write on the page, <b>Layout</b> for margins and page size, <b>References</b> for a table of contents and footnotes, <b>Review</b> for spelling, comments and word count, and <b>View</b> for zoom, focus mode and dark mode.</p>
+<p>Everything you type saves on its own. The tabs across the top work the way they do in Word: <b>Home</b> for fonts, paragraphs and styles, <b>Insert</b> for tables, pictures, links and page breaks, <b>Draw</b> to write on the page, <b>Layout</b> for margins and page size, <b>References</b> for a table of contents and footnotes, <b>Review</b> for spelling, AutoCorrect, comments and word count, and <b>View</b> for zoom, focus mode and dark mode.</p>
 <h1>Handy shortcuts</h1>
 <table class="tbl"><tbody>
 <tr><th>Do this</th><th>Mac</th><th>Windows</th></tr>
@@ -922,7 +922,7 @@ function cleanHTML(forExport) {
   for (const li of c.querySelectorAll('li[data-gap]')) { li.removeAttribute('data-gap'); if (forExport) li.style.listStyleType = 'none'; }
   c.querySelectorAll('img.sel, .cmt.active').forEach(x => { x.classList.remove('sel', 'active'); if (!x.className) x.removeAttribute('class'); });
   if (forExport) {
-    c.querySelectorAll('span.cmt').forEach(s => s.replaceWith(...s.childNodes));
+    c.querySelectorAll('span.cmt, span[data-ac]').forEach(s => s.replaceWith(...s.childNodes));
     c.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable'));
   }
   return c.innerHTML;
@@ -2104,6 +2104,7 @@ function sanitize(html, ours = false) {
       if (cls.length && (ours || el.tagName === 'P' || el.tagName === 'TABLE')) keep.class = cls.join(' ');
       if (ours) {
         for (const a of ['data-hid', 'data-fn', 'data-cid']) { const v = c.getAttribute(a); if (v && /^[a-z0-9]+$/i.test(v)) keep[a] = v; }
+        if (el.tagName === 'SPAN') for (const a of ['data-ac', 'data-acw']) { const v = c.getAttribute(a); if (v && /^[A-Za-z'’ ]{1,40}$/.test(v)) keep[a] = v; }
         if ((el.matches('div.pgbreak,div.toc,sup.fn') || c.matches?.('div.pgbreak,div.toc,sup.fn'))) keep.contenteditable = 'false';
       }
       let css = '';
@@ -2429,6 +2430,145 @@ function toggleRead() {
   toast(sel ? 'Reading your selection' : 'Reading the document. Click Read Aloud again to stop.');
 }
 function toggleSpell() { E.spell = !E.spell; docEl.spellcheck = E.spell; setOn('spell', E.spell); docEl.blur(); restoreSel(); toast(E.spell ? 'Spelling check is on' : 'Spelling check is off'); }
+/* ---------- AutoCorrect ----------
+   When you finish a word (space, punctuation, Tab or Enter) and it isn't a word, autocorrect.js picks the one you most
+   likely meant, the way a phone keyboard does. The new word gets a green wavy line so you can check it. Right-click it
+   to see what you typed (choosing that puts it back and AutoCorrect leaves that word alone from then on), other words
+   it could be, or Accept, which takes the line away. Undo right after puts back what you typed. The line is only on
+   screen: Word files, PDFs, pictures and printing never show it. */
+const acOn = () => prefs.autocorrect !== false;
+const AC_SKIP_IN = 'a, code, pre, .toc, [contenteditable="false"], span[data-ac], sup.fn';
+let acNative = null;   // the desktop app's own spelling check, when it works: words you added to its dictionary stay
+function acNativeKnows(w) {
+  const sp = DESK && DESK.spell; if (!sp) return false;
+  try {
+    if (acNative === null) acNative = sp.misspelled('qzxwvtk') === true && sp.misspelled('house') === false;
+    return acNative && sp.misspelled(w) === false;
+  } catch (e) { return false; }
+}
+function acStart() { if (acOn() && !AutoCorrect.ready) AutoCorrect.load(); }
+const acMarks = () => [...docEl.querySelectorAll('span[data-ac]')];
+/* A marked word you changed yourself is yours: it loses the line. (Enter at the end of one can leave an empty copy.) */
+function acTidy() {
+  for (const s of acMarks()) {
+    if (!s.textContent) s.remove();
+    else if (s.textContent !== s.dataset.acw) s.replaceWith(...s.childNodes);
+  }
+}
+// the character before a text node, in the same paragraph
+function acCharBefore(node) {
+  const b = closestBlock(node); if (!b) return '';
+  const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT); w.currentNode = node;
+  let t; while ((t = w.previousNode())) if (t.data.length) return t.data[t.data.length - 1];
+  return '';
+}
+// the word that ends at `end` in a text node
+function acWordAt(node, end) {
+  const d = node.data; let s = end;
+  while (s > 0 && /[A-Za-z'’]/.test(d[s - 1])) s--;
+  while (s < end && /['’‘]/.test(d[s])) s++;
+  if (s >= end) return null;
+  const prev = s > 0 ? d[s - 1] : acCharBefore(node);
+  if (prev && /[A-Za-z0-9_@#\/\\.:&=+%$*~^|<>]/.test(prev)) return null;   // part of a web address, email, number, or another piece of formatting
+  return { s, e: end, word: d.slice(s, end) };
+}
+function acFix(node, w) {
+  const el = node.parentElement;
+  if (!el || !docEl.contains(el) || el.closest(AC_SKIP_IN)) return null;
+  const word = w.word, low = word.toLowerCase().replace(/’/g, "'");
+  if ((prefs.acSkip || []).includes(low)) return null;
+  const block = closestBlock(node) || el, pre = document.createRange();
+  pre.setStart(block, 0); pre.setEnd(node, w.s);
+  const before = pre.toString().replace(/[\s "“”‘’'(\[]+$/, '');
+  const all = docEl.textContent;
+  const curly = (all.match(/’/g) || []).length, straight = (all.match(/'/g) || []).length;
+  const res = AutoCorrect.correct(word, { sentenceStart: !before || /[.!?…]$/.test(before), apos: curly > straight ? '’' : "'" });
+  if (!res || res.word === word) return null;
+  if (res.kind === 'guess') {
+    if (acNativeKnows(word)) return null;
+    // a word you've used a few times in this document is one you mean
+    const re = new RegExp(`(^|[^A-Za-z'’])${word.replace(/[’']/g, "['’]")}(?![A-Za-z'’])`, 'g');
+    if ((all.match(re) || []).length >= 3) return null;
+  }
+  hist.commit();   // Undo goes back to what you typed
+  const after = node.splitText(w.e), mid = node.splitText(w.s);
+  const span = document.createElement('span');
+  span.dataset.ac = word; span.dataset.acw = res.word; span.textContent = res.word;
+  mid.replaceWith(span);
+  if (!node.data) node.remove();
+  return { span, after };
+}
+const AC_END = /[\s ,.;:!?)\]}"”]$/;
+/* Runs after each change you type. True when a word was changed. */
+function acAfterInput(e) {
+  if (docEl.querySelector('span[data-ac]')) acTidy();
+  if (!acOn() || !AutoCorrect.ready || E.composing || e.isComposing) return false;
+  if (clearPageSpacers()) schedulePaginate();
+  const r = getRange(); if (!r || !r.collapsed || !docEl.contains(r.startContainer)) return false;
+  if (e.inputType === 'insertText' && e.data && AC_END.test(e.data)) {
+    const n = r.startContainer, off = r.startOffset, k = off - e.data.length;
+    if (n.nodeType !== 3 || k < 1) return false;
+    const w = acWordAt(n, k); if (!w) return false;
+    if (/^[.:]$/.test(e.data) && w.word.length < 2) return false;   // initials and "i.e."
+    const done = acFix(n, w); if (!done) return false;
+    placeCaret(done.after, off - w.e);
+    return true;
+  }
+  if (e.inputType === 'insertParagraph') {
+    // the word you finished before pressing Enter, now at the end of the paragraph above
+    const nb = closestBlock(r.startContainer), pb = nb && nb.previousElementSibling;
+    if (!pb || !pb.matches(BLOCK_SEL) || /^[A-Za-z'’]/.test(nb.textContent)) return false;   // not when Enter split a word
+    const tw = document.createTreeWalker(pb, NodeFilter.SHOW_TEXT); let last = null, t;
+    while ((t = tw.nextNode())) if (t.data.length && !t.parentElement.closest('[data-pgsp]')) last = t;
+    if (!last || closestBlock(last) !== pb) return false;
+    const w = acWordAt(last, last.data.length); if (!w) return false;
+    return !!acFix(last, w);
+  }
+  return false;
+}
+function acAccept(list) {
+  docCmd(() => { for (const s of list) if (s.isConnected) s.replaceWith(...s.childNodes); })();
+}
+function acReplace(s, word, learn) {
+  if (!s.isConnected) return;
+  docCmd(() => {
+    const t = document.createTextNode(word);
+    s.replaceWith(t); placeCaret(t, word.length);
+  })();
+  if (learn) {
+    const low = word.toLowerCase().replace(/’/g, "'");
+    prefs.acSkip = [...new Set([...(prefs.acSkip || []), low])].slice(-500); savePrefs();
+    toast(`AutoCorrect won’t change “${word}” again.`);
+  }
+}
+function acMenu(s) {
+  const typed = s.dataset.ac || '', now = s.textContent;
+  const alts = AutoCorrect.ready ? AutoCorrect.suggest(typed, now, 4, now.includes('’') ? '’' : "'") : [];
+  const n = acMarks().length;
+  const items = [
+    { head: 'AutoCorrect changed this word' },
+    { label: 'Accept', icon: 'check', note: `Keep “${now}”`, act: () => acAccept([s]) },
+    { label: typed, icon: 'undo-2', note: 'What you typed', act: () => acReplace(s, typed, true) },
+  ];
+  if (alts.length) { items.push({ sep: true }, { head: 'Other words it could be' }); for (const a of alts) items.push({ label: a, act: () => acReplace(s, a, false) }); }
+  if (n > 1) items.push({ sep: true }, { label: `Accept All Changes (${n})`, icon: 'check-check', act: () => acAccept(acMarks()) });
+  items.push({ sep: true }, { label: 'AutoCorrect Settings…', icon: 'settings', act: () => settingsDialog() });
+  // the menu opens under the word (or above it near the bottom of the window)
+  const anchor = { classList: { add() {}, remove() {} }, contains: () => false, getBoundingClientRect: () => s.getBoundingClientRect() };
+  openMenu(anchor, items, { force: true });
+}
+docEl.addEventListener('contextmenu', e => {
+  const s = e.target.closest && e.target.closest('span[data-ac]');
+  if (!s || !docEl.contains(s)) return;
+  e.preventDefault();
+  acMenu(s);
+});
+function toggleAutoCorrect(on = !acOn()) {
+  prefs.autocorrect = !!on; savePrefs(); setOn('autocorrect', on);
+  if (on) acStart();
+  toast(on ? 'AutoCorrect is on. Words it fixes get a green line; right-click one to see what you typed.' : 'AutoCorrect is off', on ? 4500 : 2600);
+}
+
 function wordCountDialog() {
   if (!E.id) return;
   const t = docEl.innerText || '';
@@ -2838,7 +2978,7 @@ async function renderPagePngs(scale = 2) {
   clone.removeAttribute('contenteditable'); clone.removeAttribute('spellcheck');
   clone.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable'));
   clone.querySelectorAll('img.sel').forEach(x => x.classList.remove('sel'));
-  clone.querySelectorAll('span.cmt').forEach(x => x.replaceWith(...x.childNodes));
+  clone.querySelectorAll('span.cmt, span[data-ac]').forEach(x => x.replaceWith(...x.childNodes));
   const xs = new XMLSerializer();
   const parts = xs.serializeToString(sheetsEl.cloneNode(true)) + xs.serializeToString(clone) + xs.serializeToString(inkEl.cloneNode(true));
   const css = pageCssText();
@@ -3021,7 +3161,7 @@ const CMDS = {
   picture: () => { restoreSel(); $('#fileImg').click(); },
   link: () => linkDialog(), comment: () => addComment(), hf: () => hfDialog(),
   toc: docCmd(insertTOC), 'toc-update': docCmd(updateTOC), footnote: docCmd(insertFootnote),
-  spell: () => toggleSpell(), wordcount: () => wordCountDialog(), read: () => toggleRead(),
+  spell: () => toggleSpell(), autocorrect: () => toggleAutoCorrect(), wordcount: () => wordCountDialog(), read: () => toggleRead(),
   'cmt-prev': () => stepComment(-1), 'cmt-next': () => stepComment(1), 'cmt-del': () => deleteComment(activeCmt), 'cmt-pane': () => showCmtPane(),
   'view-print': () => setViewMode('print'), 'view-web': () => setViewMode('web'), focus: () => toggleFocus(),
   nav: () => toggleNav(), 'nav-close': () => { if (!$('#navPane').hidden) toggleNav(); }, 'cmt-close': () => showCmtPane(false),
@@ -3047,9 +3187,17 @@ function settingsDialog() {
     </div></div>
     <div class="field"><label for="setName">Your name</label><input id="setName" maxlength="60" value="${esc(userName())}"><small>Shown on comments you add.</small></div>
     <label class="check"><input type="checkbox" id="setAuto" ${prefs.autosave ? 'checked' : ''}> Save changes automatically (AutoSave)</label>
+    <label class="check"><input type="checkbox" id="setAC" ${acOn() ? 'checked' : ''}> Fix misspelled words as I type (AutoCorrect)</label>
+    <small class="set-note">Each word it fixes gets a green line. Right-click it to see what you typed, pick another word, or Accept.${(prefs.acSkip || []).length ? ` AutoCorrect is leaving ${prefs.acSkip.length} word${prefs.acSkip.length === 1 ? '' : 's'} alone that you changed back. <button class="link-btn" data-m="acforget">Forget them</button>` : ''}</small>
     <div class="set-about"><img src="${LOGO}" alt=""><div><b>Oholio Docs</b><span>${esc(ver)}</span></div>${DESK ? '<button class="btn" data-m="updates">Check for Updates</button>' : ''}</div>
+    <small class="set-credit">AutoCorrect uses word lists from SCOWL by Kevin Atkinson and word frequencies from wordfreq by Robyn Speer (CC BY-SA 4.0).</small>
     <div class="modal-actions"><button class="btn btn-primary" data-m="ok">Done</button></div>`, {
-    ok: bx => { const n = bx.querySelector('#setName').value.trim(); prefs.userName = n; prefs.autosave = bx.querySelector('#setAuto').checked; savePrefs(); const sw = $("#autosave"); if (sw) sw.checked = prefs.autosave; },
+    ok: bx => {
+      const n = bx.querySelector('#setName').value.trim(); prefs.userName = n; prefs.autosave = bx.querySelector('#setAuto').checked; savePrefs();
+      const sw = $("#autosave"); if (sw) sw.checked = prefs.autosave;
+      const ac = bx.querySelector('#setAC').checked; if (ac !== acOn()) toggleAutoCorrect(ac);
+    },
+    acforget: bx => { prefs.acSkip = []; savePrefs(); const b = bx.querySelector('[data-m="acforget"]'); if (b) b.parentElement.textContent = 'Each word it fixes gets a green line. Right-click it to see what you typed, pick another word, or Accept.'; toast('AutoCorrect will fix those words again.'); return false; },
     updates: () => { DESK.checkForUpdates(true); return false; },
   });
   themeIcons();
@@ -3117,6 +3265,7 @@ docEl.addEventListener('input', e => {
     if (b && !b.textContent && b.matches('.title,.subtitle')) b.removeAttribute('class');
     if (b && b.dataset.hid && docEl.querySelectorAll(`:is(h1,h2,h3,h4,h5,h6)[data-hid="${CSS.escape(b.dataset.hid)}"]`).length > 1) b.removeAttribute('data-hid');
   }
+  if (acAfterInput(e)) { afterChange({ noHist: true }); hist.commit(); return; }
   afterChange();
 });
 docEl.addEventListener('beforeinput', e => {
@@ -3288,7 +3437,8 @@ function boot() {
   applyTheme();
   if (!Array.isArray(index) || !index.length && !sget(K_INDEX)) seed();
   $('#foreBar').style.background = E.fore; $('#hiliteBar').style.background = E.hilite;
-  setOn('spell', true);
+  setOn('spell', true); setOn('autocorrect', acOn());
+  setTimeout(acStart, 800);   // AutoCorrect's word list unpacks in the background
   renderHome();
   if (DESK) { if (DESK.onFullscreen) DESK.onFullscreen(on => root.classList.toggle('fullscreen', !!on)); DESK.ready(); }
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (E.id) schedulePaginate(); });

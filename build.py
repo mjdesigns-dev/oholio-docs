@@ -12,7 +12,8 @@ ROOT = pathlib.Path(__file__).parent
 SRC = ROOT / "src"
 shell = (SRC / "shell.html").read_text()
 css = (SRC / "app.css").read_text()
-js = (SRC / "app.js").read_text()
+# AutoCorrect (and its word list, made by tools/autocorrect/build_words.py) goes before the app
+js = (SRC / "autocorrect.js").read_text().replace("@@WORDS@@", (SRC / "words.b64").read_text().strip()) + "\n" + (SRC / "app.js").read_text()
 
 names = set(re.findall(r'data-ic="([a-z0-9-]+)"', shell))
 names |= set(re.findall(r"ic\('([a-z0-9-]+)'", js))

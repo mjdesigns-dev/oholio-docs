@@ -1,5 +1,5 @@
 'use strict';
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
 const info = ipcRenderer.sendSync('desk-info');
 contextBridge.exposeInMainWorld('oholioDesktop', {
   version: info.version,
@@ -36,4 +36,6 @@ contextBridge.exposeInMainWorld('oholioDesktop', {
   onMenu: cb => { ipcRenderer.on('menu', (e, cmd) => cb(String(cmd))); },
   onFullscreen: cb => { ipcRenderer.on('fullscreen', (e, on) => cb(!!on)); },
   onStoreError: cb => { ipcRenderer.on('store-error', (e, msg) => cb(String(msg))); },
+  // the computer's own spelling check (it knows the words you've added to its dictionary)
+  spell: { misspelled: w => { try { return webFrame.isWordMisspelled(String(w)); } catch (e) { return null; } } },
 });
